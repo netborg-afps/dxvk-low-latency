@@ -51,6 +51,10 @@ namespace dxvk {
     // the present fence if presentation is queued but fails.
     // TODO Remove this hack when this gets fixed in stable SteamOS.
     m_hasGamescopeFenceSignalBug = env::getEnvVar("ENABLE_GAMESCOPE_WSI") == "1";
+
+    // NV reportely does not signal the present fence when the report
+    // queue is full.
+    m_hasNvidiaFenceSignalBug = m_device->adapter()->matchesDriver(VK_DRIVER_ID_NVIDIA_PROPRIETARY);
   }
 
   
@@ -157,8 +161,15 @@ namespace dxvk {
     }
 
     // Set dynamic present mode for the next frame if possible
-    if (!m_dynamicModes.empty())
-      m_presentMode = m_dynamicModes.at(m_preferredSyncInterval ? 1u : 0u); 
+    if (!m_dynamicModes.empty()) {
+      auto mode = m_dynamicModes.at(m_preferredSyncInterval ? 1u : 0u);
+
+      if (m_presentMode != mode) {
+        m_presentMode = mode;
+        // wrapped around debug logging because it was triggering every frame in VRR mode
+        _INFO("Presenter: Changing present mode: ", m_presentMode);
+      }
+    }
 
     // Return relevant Vulkan objects for the acquired image
     sync = m_semaphores.at(m_frameIndex);
@@ -204,40 +215,43 @@ namespace dxvk {
     regionInfo.swapchainCount = 1;
     regionInfo.pRegions = &region;
 
-    // Present timing isn't useful with Immediate or Mailbox
+    // Present timing isn't useful with Immediate or Mailbox. Mailbox can also
+    // lead to the report queue overflowing when running significantly above
+    // display refresh, so don't bother with report timing.
     bool isFifoMode = m_presentMode == VK_PRESENT_MODE_FIFO_KHR
                    || m_presentMode == VK_PRESENT_MODE_FIFO_RELAXED_KHR;
 
-    bool waitForPresent = m_hasPresentWait && isFifoMode;
-
-    uint64_t frameTargetTime = 0u;
+    auto frameTargetTime = PresenterTimingFeedback();
+    auto frameIntervalTicks = uint64_t(0);
 
     VkPresentTimingInfoEXT timingInfo = { VK_STRUCTURE_TYPE_PRESENT_TIMING_INFO_EXT };
-    timingInfo.presentStageQueries = m_timingMode.presentStage;
-    timingInfo.timeDomainId = m_timingMode.timeDomainId;
 
-    if (m_timingMode.presentStage && isFifoMode) {
-      std::lock_guard lock(m_timingMutex);
+    { std::lock_guard lock(m_timingMutex);
+      frameTargetTime = computeFrameTargetTime(frameId);
+      frameIntervalTicks = dxvk::high_resolution_clock::get_ticks(std::chrono::nanoseconds(m_timingMode.frameIntervalNs));
 
-      if (m_timingMode.referenceFrameId) {
-        frameTargetTime = m_timingMode.referenceTime +
-          (frameId - m_timingMode.referenceFrameId) * m_timingMode.frameIntervalNs;
-      }
+      if (isFifoMode && m_timingMode.presentStage) {
+        timingInfo.timeDomainId = m_timingMode.timeDomainId;
+        timingInfo.presentStageQueries = m_timingMode.presentStage;
 
-      if (m_timingMode.relativeTiming) {
-        timingInfo.flags |= VK_PRESENT_TIMING_INFO_PRESENT_AT_RELATIVE_TIME_BIT_EXT;
-        timingInfo.targetTime = m_timingMode.frameIntervalNs;
-        timingInfo.targetTimeDomainPresentStage = m_timingMode.presentStage;
-      } else if (m_timingMode.absoluteTiming && m_timingMode.referenceFrameId) {
-        timingInfo.targetTime = frameTargetTime;
-        timingInfo.targetTimeDomainPresentStage = m_timingMode.presentStage;
+        // Try to avoid overflowing the driver-internal report queue. We can still
+        // work with the existing reports for a short period of time, though.
+        if (m_reportQueueAddId >= m_reportQueueTakeId + FrameQueueSize) {
+          Logger::warn("Presenter: Report queue overflow");
+          timingInfo.presentStageQueries = 0u;
+        }
 
-        if (m_timingDisplayInfo && !m_timingDisplayInfo->isVariableRefresh)
-          timingInfo.flags |= VK_PRESENT_TIMING_INFO_PRESENT_AT_NEAREST_REFRESH_CYCLE_BIT_EXT;
+        if (m_timingMode.relativeTiming) {
+          timingInfo.flags |= VK_PRESENT_TIMING_INFO_PRESENT_AT_RELATIVE_TIME_BIT_EXT;
+          timingInfo.targetTime = m_timingMode.frameIntervalNs;
+          timingInfo.targetTimeDomainPresentStage = m_timingMode.presentStage;
+        } else if (m_timingMode.absoluteTiming && frameTargetTime.presentTimeLocal) {
+          timingInfo.targetTime = frameTargetTime.presentTimeLocal;
+          timingInfo.targetTimeDomainPresentStage = m_timingMode.presentStage;
 
-        // Skip present_wait in fixed refresh mode if the frame is timed
-        if (!m_timingDisplayInfo || !m_timingDisplayInfo->isVariableRefresh)
-          waitForPresent = waitForPresent && !timingInfo.targetTime;
+          if (m_timingDisplayInfo && !m_timingDisplayInfo->isVariableRefresh)
+            timingInfo.flags |= VK_PRESENT_TIMING_INFO_PRESENT_AT_NEAREST_REFRESH_CYCLE_BIT_EXT;
+        }
       }
     }
 
@@ -266,7 +280,7 @@ namespace dxvk {
       else
         presentId.pNext = const_cast<void*>(std::exchange(info.pNext, &presentId));
 
-      if (timingInfo.presentStageQueries)
+      if (timingInfo.presentStageQueries || timingInfo.targetTimeDomainPresentStage)
         timingsInfo.pNext = std::exchange(info.pNext, &timingsInfo);
     }
 
@@ -283,13 +297,6 @@ namespace dxvk {
     VkResult status = m_vkd->vkQueuePresentKHR(
       m_device->queues().graphics.queueHandle, &info);
 
-    // Treat a QUEUE_FULL error as a hint to recreate the swapchain with
-    // a larger queue size. This could probably be done more robustly,
-    // but since we have latency constraints in the frontend APIs, we
-    // should never run into this scenario in practice anyway.
-    if (status == VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT)
-      m_timingQueueSize *= 2u;
-
     // Maintain valid state if presentation succeeded, even if we want to
     // recreate the swapchain. Spec says that 'queue' operations, i.e. the
     // semaphore and fence signals, still happen if present fails with
@@ -301,6 +308,9 @@ namespace dxvk {
 
       if (m_hasGamescopeFenceSignalBug)
         currSync.fenceSignaled = status >= 0;
+
+      if (m_hasNvidiaFenceSignalBug)
+        currSync.fenceSignaled &= status != VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT;
     }
 
     if (status >= 0) {
@@ -308,6 +318,9 @@ namespace dxvk {
 
       m_frameIndex += 1;
       m_frameIndex %= m_semaphores.size();
+
+      if (timingInfo.presentStageQueries)
+        m_reportQueueAddId = frameId;
     }
 
     // Add frame to waiter queue with current properties
@@ -316,11 +329,11 @@ namespace dxvk {
     frame.tracker = tracker;
     frame.mode = m_presentMode;
     frame.result = status;
-    frame.targetTime = frameTargetTime;
-    frame.targetDeadline = frameTargetTime ? frameTargetTime + m_timingMode.frameIntervalNs : 0u;
+    frame.targetTimeHost = frameTargetTime.presentTimeHost;
+    frame.targetStage = timingInfo.targetTimeDomainPresentStage;
+    frame.deadlineHost = frameTargetTime.presentTimeHost ? frameTargetTime.presentTimeHost + frameIntervalTicks : 0u;
     frame.timingDomainId = timingInfo.timeDomainId;
-    frame.isTimed = bool(timingInfo.targetTime);
-    frame.doWait = waitForPresent;
+    frame.stageQueries = timingInfo.presentStageQueries;
 
     pushFrame(frame);
 
@@ -543,11 +556,16 @@ namespace dxvk {
 
 
   void Presenter::setFrameRateLimit(double frameRate, uint32_t maxLatency) {
-    m_fpsLimiter.setTargetFrameRate(frameRate, maxLatency);
-
     std::lock_guard lock(m_timingMutex);
 
     if (m_frameRateLimit != frameRate) {
+      uint64_t frameRateInt = uint64_t(std::abs(frameRate * 10.0));
+
+      Logger::info(frameRate == 0.0f
+        ? str::format("Presenter: Disabling frame rate limiter.")
+        : str::format("Presenter: Enabling frame rate limiter (",
+            frameRateInt / 10u, ".", frameRateInt % 10u, " FPS)"));
+
       m_frameRateLimit = frameRate;
       updateTimingMode();
     }
@@ -593,8 +611,7 @@ namespace dxvk {
 
 
   PresenterTimingFeedback Presenter::queryPresentTiming() {
-    std::lock_guard lock(m_timingMutex);
-    return m_timingFeedback;
+    return updatePresentTimingFeedback(0u, 0u, nullptr);
   }
 
 
@@ -794,10 +811,7 @@ namespace dxvk {
     // If present timing is supported, also check if there is a useful present
     // stage we can use. Prioritize the latest available stage for absolute
     // timing since we need to correlate with timing reports.
-    // Also, opt out of timing if we have issues keeping the report queue to
-    // a reasonable size.
-    if (presentTimingCaps.presentTimingSupported && presentId2Caps.presentId2Supported
-     && presentWait2Caps.presentWait2Supported && m_timingQueueSize <= MaxFrameQueueSize) {
+    if (presentTimingCaps.presentTimingSupported && presentId2Caps.presentId2Supported) {
       small_vector<VkPresentStageFlagBitsEXT, 3> stages;
 
       if (presentTimingCaps.presentAtAbsoluteTimeSupported) {
@@ -886,6 +900,9 @@ namespace dxvk {
       "\n  Timing:          ", (m_timingMode.supportsAbsolute
         ? (m_timingMode.supportsRelative ? "yes (absolute, relative)" : "yes (absolute)")
         : (m_timingMode.supportsRelative ? "yes (relative)" : "no"))));
+
+    if (m_timingMode.presentStage)
+      Logger::info(str::format("Presenter: Using present stage ", VkPresentStageFlagBitsEXT(m_timingMode.presentStage)));
 
     if ((status = m_vkd->vkCreateSwapchainKHR(m_vkd->device(), &swapInfo, nullptr, &m_swapchain))) {
       Logger::err(str::format("Presenter: Failed to create Vulkan swapchain: ", status));
@@ -994,16 +1011,15 @@ namespace dxvk {
 
     // Set up initial present timing state
     if (m_timingMode.presentStage) {
-      m_vkd->vkSetSwapchainPresentTimingQueueSizeEXT(m_vkd->device(), m_swapchain, m_timingQueueSize);
+      m_vkd->vkSetSwapchainPresentTimingQueueSizeEXT(m_vkd->device(), m_swapchain, FrameQueueSize);
 
       updateDisplayTiming();
 
       updateTimingDomains();
       recalibrateTimeDomains();
-
-      updateTimingMode();
     }
 
+    updateTimingMode();
     return VK_SUCCESS;
   }
 
@@ -1397,7 +1413,7 @@ namespace dxvk {
     }
 
     for (size_t i = 0u; i < domains.size(); i++) {
-      if (domains[i] == VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR) {
+      if (domains[i] == dxvk::high_resolution_clock::get_vk_time_domain()) {
         auto& domain = info.domains.emplace_back();
         domain.timeDomain = domains[i];
       }
@@ -1462,14 +1478,18 @@ namespace dxvk {
     m_timingMode.relativeTiming = false;
     m_timingMode.absoluteTiming = false;
 
-    // Can't meaningfully do timing if we don't know about display timing
-    if (!m_timingDomains || !m_timingDisplayInfo || m_calibrationFailed)
-      return;
+    // Reset reference time and frame ID for absolute timing
+    // so that we don't end up submitting bogus timestamps.
+    m_timingMode.reference = PresenterTimingFeedback();
 
     // Compute target frame interval from frame rate limit
     m_timingMode.frameIntervalNs = m_frameRateLimit != 0.0
       ? uint64_t(1000000000.0 / std::abs(m_frameRateLimit))
       : uint64_t(0u);
+
+    // Can't meaningfully do timing if we don't know about display timing
+    if (!m_timingDomains || !m_timingDisplayInfo || m_calibrationFailed)
+      return;
 
     // Don't enable timing if we are trying to limit to less than half a
     // frame per second below maximum refresh. This catches small deltas
@@ -1504,11 +1524,6 @@ namespace dxvk {
           m_timingMode.frameIntervalNs = (m_timingMode.frameIntervalNs + maxDeltaNs) - realDeltaNs;
       }
     }
-
-    // Reset reference time and frame ID for absolute timing
-    // so that we don't end up submitting bogus timestamps.
-    m_timingMode.referenceTime = 0u;
-    m_timingMode.referenceFrameId = 0u;
 
     // Log frame rate target like we would for the built-in limiter
     if (m_timingMode.relativeTiming || m_timingMode.absoluteTiming) {
@@ -1567,27 +1582,29 @@ namespace dxvk {
   }
 
 
-  bool Presenter::updatePresentTiming(uint64_t frameId, FramePacer* pacer) {
+  PresenterTimingFeedback Presenter::updatePresentTimingFeedback(
+        uint64_t                  frameId,
+        VkPresentStageFlagsEXT    queryStages,
+        FramePacer*               pacer) {
     // Need to access both timing stuff and the frame queue here
     std::lock_guard lock(m_timingMutex);
 
     PresenterTimingFeedback feedback = {};
     feedback.frameId = frameId;
-    feedback.presentTime = dxvk::high_resolution_clock::get_counter();
+    feedback.presentTimeLocal = 0u;
+    feedback.presentTimeHost = frameId ? dxvk::high_resolution_clock::get_counter() : 0u;
 
     if (!m_timingMode.presentStage) {
-      commitTimingFeedback(feedback);
-      return false;
+      const PresenterFrame* frameEntry = findFrameEntry(frameId);
+      return commitTimingFeedback(feedback, !frameEntry || feedback.presentTimeHost > frameEntry->deadlineHost);
     }
 
-    // Still need to drain the queue even if everything is messed up
-    small_vector<VkPresentStageTimeEXT, FrameQueueSize> stageTimes;
-    small_vector<VkPastPresentationTimingEXT, FrameQueueSize> reports;
+    // Query reports in-order so that we can somewhat robustly
+    // track how many frames are still in the report queue
+    std::array<VkPresentStageTimeEXT,       FrameQueueSize> stageTimes = {};
+    std::array<VkPastPresentationTimingEXT, FrameQueueSize> reports = {};
 
-    stageTimes.resize(m_timingQueueSize);
-    reports.resize(m_timingQueueSize);
-
-    for (size_t i = 0u; i < m_timingQueueSize; i++) {
+    for (size_t i = 0u; i < reports.size(); i++) {
       reports[i].sType = VK_STRUCTURE_TYPE_PAST_PRESENTATION_TIMING_EXT;
       reports[i].presentStageCount = 1u;
       reports[i].pPresentStages = &stageTimes[i];
@@ -1605,8 +1622,7 @@ namespace dxvk {
 
     if (status) {
       Logger::warn(str::format("Presenter: Failed to query past present timings: ", status));
-      commitTimingFeedback(feedback);
-      return false;
+      return commitTimingFeedback(feedback, true);
     }
 
     // Update display timing and time domains as necessary
@@ -1622,7 +1638,7 @@ namespace dxvk {
       updateTimingDomains();
 
       if (!recalibrateTimeDomains())
-        return false;
+        return commitTimingFeedback(feedback, true);
     }
 
     if (updateMode)
@@ -1638,17 +1654,19 @@ namespace dxvk {
       const auto& time = stageTimes[i];
       const auto& report = reports[i];
 
-      if (!report.reportComplete || !time.time || time.stage != m_timingMode.presentStage)
+      if (!report.reportComplete)
+        continue;
+
+      // Write back frame ID regardless of whether we do anything with the
+      // report so that we can track which frames are still in the queue
+      m_reportQueueTakeId = std::max(m_reportQueueTakeId, report.presentId);
+
+      if (!time.time || time.stage != m_timingMode.presentStage)
         continue;
 
       // Find queued frame entry so we can properly correlate the report
       // with expected timings
-      const PresenterFrame* frameEntry = nullptr;
-
-      for (const auto& frame : m_frameQueue) {
-        if (frame.frameId == report.presentId)
-          frameEntry = &frame;
-      }
+      const PresenterFrame* frameEntry = findFrameEntry(report.presentId);
 
       if (!frameEntry || frameEntry->timingDomainId != m_timingMode.timeDomainId) {
         Logger::warn(str::format("Presenter: Skipping report for frame ", report.presentId));
@@ -1657,88 +1675,107 @@ namespace dxvk {
         continue;
       }
 
-      uint64_t reportTimeLocal = translateTimestamp(
-        report.timeDomain, report.timeDomainId, time.time,
-        VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT, frameEntry->timingDomainId);
+      uint64_t reportTimeLocal = translateTimestamp(report.timeDomain, report.timeDomainId,
+        time.time, VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT, frameEntry->timingDomainId);
 
-      uint64_t reportTimeQpc = 0u;
+      uint64_t reportTimeHost = 0u;
 
-      if (hasQpcDomain()) {
-        reportTimeQpc = translateTimestamp(
-          report.timeDomain, report.timeDomainId, time.time,
-          VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR, 0u);
+      if (hasTimeDomain(dxvk::high_resolution_clock::get_vk_time_domain())) {
+        reportTimeHost = translateTimestamp(report.timeDomain, report.timeDomainId,
+          time.time, dxvk::high_resolution_clock::get_vk_time_domain(), 0u);
       }
 
       if (pacer)
-        pacer->notifyGpuPresentEnd(report.presentId, time.time, time.stage, report.timeDomain, report.timeDomainId, reportTimeQpc);
+        pacer->notifyGpuPresentEnd(report.presentId, time.time, time.stage, report.timeDomain, report.timeDomainId, reportTimeHost);
 
       if (reportTimeLocal) {
-        m_timingMode.lastFrameId = report.presentId;
-        m_timingMode.lastFrameTimeLocal = reportTimeLocal;
-        m_timingMode.lastFrameTimeQpc = reportTimeQpc;
+        m_timingMode.lastReport.frameId = report.presentId;
+        m_timingMode.lastReport.presentTimeLocal = reportTimeLocal;
+        m_timingMode.lastReport.presentTimeHost = reportTimeHost;
 
-        hasMissedDeadline = reportTimeLocal > frameEntry->targetDeadline;
+        hasMissedDeadline = reportTimeHost > frameEntry->deadlineHost;
       }
     }
 
-    if (!m_timingMode.referenceFrameId || hasMissedDeadline) {
-      m_timingMode.referenceFrameId = m_timingMode.lastFrameId;
-      m_timingMode.referenceTime = m_timingMode.lastFrameTimeLocal;
+    // Update feedback from timing reports only if two conditions are true:
+    // - The current frame was submitted with a timing query.
+    // - We successfully mapped the report timestamp back to the host domain.
+    if (m_timingMode.lastReport.presentTimeHost && (!frameId || queryStages))
+      feedback = m_timingMode.lastReport;
+
+    if (!hasMissedDeadline) {
+      const PresenterFrame* frameEntry = findFrameEntry(feedback.frameId);
+      hasMissedDeadline = frameEntry && feedback.presentTimeHost > frameEntry->deadlineHost;
     }
 
-    // We can't give meaningful feedback w/o QPC timing currently.
-    // TODO figure out correct time domain for dxvk-native if we're
-    // really interested, otherwise just ignore the problem.
-    if (m_timingMode.lastFrameTimeQpc) {
-      feedback.frameId = m_timingMode.lastFrameId;
-      feedback.presentTime = m_timingMode.lastFrameTimeQpc;
-    }
-
-    commitTimingFeedback(feedback);
-    return true;
+    return commitTimingFeedback(feedback, hasMissedDeadline);
   }
 
 
-  void Presenter::commitTimingFeedback(
-    const PresenterTimingFeedback&  feedback) {
+  PresenterTimingFeedback Presenter::commitTimingFeedback(
+    const PresenterTimingFeedback&  feedback,
+          bool                      updateReference) {
     // Only commit present timing if the new frame ID is larger than the
     // previous frame ID, in order to avoid reverting the counter in case
     // the application spins on present statistics.
-    if (feedback.frameId > m_timingFeedback.frameId)
+    if (feedback.frameId > m_timingFeedback.frameId) {
       m_timingFeedback = feedback;
+
+      if (!m_timingMode.reference.frameId || updateReference)
+        m_timingMode.reference = feedback;
+    }
+
+    return m_timingFeedback;
+  }
+
+
+  PresenterTimingFeedback Presenter::computeFrameTargetTime(
+          uint64_t                  frameId) const {
+    if (!m_timingMode.frameIntervalNs || !m_timingMode.reference.frameId)
+      return PresenterTimingFeedback();
+
+    uint64_t deltaNs = (frameId - m_timingMode.reference.frameId) * m_timingMode.frameIntervalNs;
+    uint64_t deltaTicks = dxvk::high_resolution_clock::get_ticks(std::chrono::nanoseconds(deltaNs));
+
+    PresenterTimingFeedback result;
+    result.frameId = frameId;
+    result.presentTimeLocal = m_timingMode.reference.presentTimeLocal + deltaNs;
+    result.presentTimeHost = m_timingMode.reference.presentTimeHost + deltaTicks;
+    return result;
   }
 
 
   bool Presenter::waitUntilFrameTargetTime(
     const PresenterFrame&           frame) {
-    if (!frame.targetTime)
+    if (!frame.targetTimeHost)
       return false;
 
-    uint64_t qpcTargetTime = 0u;
+    auto now = dxvk::high_resolution_clock::now();
+    auto dxvkTargetTime = dxvk::high_resolution_clock::get_time_from_counter(frame.targetTimeHost);
 
-    { std::lock_guard lock(m_timingMutex);
-      if (hasQpcDomain()) {
-        qpcTargetTime = translateTimestamp(
-          VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT, frame.timingDomainId, frame.targetTime,
-          VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR, 0u);
-      }
+    if (now >= dxvkTargetTime)
+      return true;
+
+    // If we are supposed to wait for an extremely long duration,
+    // something is probably off with our timestamps...
+    auto waitDurationMs = std::chrono::duration_cast<std::chrono::milliseconds>(dxvkTargetTime - now).count();
+
+    if (waitDurationMs > 500) {
+      Logger::err(str::format("Presenter: Target frame time is, ", waitDurationMs, " into the future, skipping wait."));
+      return false;
     }
 
-    if (!qpcTargetTime)
-      return false;
-
-    auto dxvkTargetTime = dxvk::high_resolution_clock::get_time_from_counter(qpcTargetTime);
-    Sleep::sleepUntil(dxvk::high_resolution_clock::now(), dxvkTargetTime);
+    Sleep::sleepUntil(now, dxvkTargetTime);
     return true;
   }
 
 
-  bool Presenter::hasQpcDomain() {
+  bool Presenter::hasTimeDomain(VkTimeDomainKHR timeDomain) const {
     if (!m_timingDomains)
       return false;
 
     for (const auto& domain : m_timingDomains->domains) {
-      if (domain.timeDomain == VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR)
+      if (domain.timeDomain == timeDomain)
         return true;
     }
 
@@ -2087,6 +2124,16 @@ namespace dxvk {
   }
 
 
+  const PresenterFrame* Presenter::findFrameEntry(uint64_t frameId) const {
+    for (const auto& frame : m_frameQueue) {
+      if (frame.frameId == frameId)
+        return &frame;
+    }
+
+    return nullptr;
+  }
+
+
   void Presenter::runFrameThread() {
     env::setThreadName("dxvk-frame");
 
@@ -2108,11 +2155,19 @@ namespace dxvk {
       }
 
       lock.unlock();
+      FramePacer* pacer = dynamic_cast<FramePacer*>(frame.tracker.ptr());
 
-      // If the present operation has succeeded, actually wait for it to complete.
-      // Don't bother with it on MAILBOX / IMMEDIATE modes since doing so would
-      // restrict us to the display refresh rate on some platforms (XWayland).
-      if (frame.result >= 0 && frame.doWait) {
+      // If the frame is timed, wait for the calculated target time. This
+      // intentionally does not line up with vblank in fixed refresh rate
+      // scenarios and is done so that the application's render thread can
+      // see consistent frame pacing.
+      bool waited = frame.targetStage && (!pacer || !pacer->getMode()) && waitUntilFrameTargetTime(frame);
+
+      // If we haven't waited yet, use present_wait to
+      bool isFifoMode = frame.mode == VK_PRESENT_MODE_FIFO_KHR
+                     || frame.mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR;
+
+      if (isFifoMode && frame.result >= 0 && m_hasPresentWait) {
         VkResult vr;
 
         if (m_device->features().khrPresentWait2.presentWait2) {
@@ -2132,24 +2187,22 @@ namespace dxvk {
 
       // If the pacer is active, we record the present timing timestamps
       // and don't do any delaying in this thread
-      FramePacer* pacer = dynamic_cast<FramePacer*>(frame.tracker.ptr());
       bool devicePresentTiming = m_device->features().extPresentTiming.presentTiming;
 
       // Signal latency tracker right away to get more accurate
       // measurements if the frame rate limiter is enabled.
-      if (frame.tracker && (!pacer || !devicePresentTiming))
+      if (frame.tracker && (!isFifoMode || !devicePresentTiming))
         frame.tracker->notifyGpuPresentEnd(frame.frameId);
 
-      // Apply FPS limiter here to align it as closely with scanout as we can,
-      // and delay signaling the frame latency event to emulate behaviour of a
-      // low refresh rate display as closely as we can.
-      bool waited = updatePresentTiming(frame.frameId, pacer)
-        && (!pacer || !pacer->getMode())
-        && frame.isTimed && frame.targetTime
-        && waitUntilFrameTargetTime(frame);
+      // Update timing feedback. There is no guarantee when data becomes available,
+      // but if timing is disabled then we should base feedback on present_wait.
+      updatePresentTimingFeedback(frame.frameId, frame.stageQueries, pacer);
 
-      if (!waited)
-        m_fpsLimiter.delay(frame.tracker);
+      // If we hit the present_wait path, issue another wait to deal with lower
+      // than native frame rate limits. We should do so *after* committing present
+      // timings so that reported timings are reasonably close to actual vblank.
+      if (!waited && (!pacer || pacer->getMode() == FramePacerMode::MAX_FRAME_LATENCY))
+        waitUntilFrameTargetTime(frame);
 
       frame.tracker = nullptr;
 

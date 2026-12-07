@@ -63,7 +63,7 @@ namespace dxvk {
       return time_point{};
 
     int64_t deltaDeviceNanoseconds = swapchainTimestamp - m_calibration.swapchainTimestamp;
-    return m_calibration.hostTimestamp + high_resolution_clock::nanoseconds( deltaDeviceNanoseconds );
+    return m_calibration.hostTimestamp + std::chrono::nanoseconds( deltaDeviceNanoseconds );
 
   }
 

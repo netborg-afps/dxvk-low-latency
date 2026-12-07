@@ -364,7 +364,7 @@ namespace dxvk {
       feedback = m_presenter->queryPresentTiming();
 
     pFrameStatistics->PresentCount = std::max<uint64_t>(feedback.frameId, DXGI_MAX_SWAP_CHAIN_BUFFERS) - DXGI_MAX_SWAP_CHAIN_BUFFERS;
-    pFrameStatistics->PresentQPCTime = feedback.presentTime;
+    pFrameStatistics->PresentQPCTime = feedback.presentTimeHost;
   }
 
 
@@ -478,7 +478,7 @@ namespace dxvk {
       // Redraw everything if the HUD is active since we don't
       // keep track of the exact screen areas there. Likewise,
       // nope out if there is any scaling going on.
-      if (!m_hasHud && dstRect.extent != srcRect.extent) {
+      if ((!m_hud || m_hud->empty()) && dstRect.extent != srcRect.extent) {
         VkRect2D bounds = dstRect;
         bounds.offset.x -= srcRect.offset.x;
         bounds.offset.y -= srcRect.offset.y;
@@ -509,6 +509,7 @@ namespace dxvk {
     immediateContext->EmitCs([
       cDevice         = m_device,
       cBlitter        = m_blitter,
+      cHud            = m_hud,
       cBackBuffer     = backBuffer->createView(viewInfo),
       cSwapImage      = GetBackBufferView(),
       cSync           = sync,
@@ -521,6 +522,9 @@ namespace dxvk {
       cSrcRect        = srcRect,
       cDstRect        = dstRect
     ] (DxvkContext* ctx) {
+      if (cHud)
+        cHud->update(*cPresenter);
+
       // Update back buffer color space as necessary
       if (cSwapImage->image()->info().colorSpace != cColorSpace) {
         DxvkImageUsageInfo usage = { };
@@ -533,7 +537,7 @@ namespace dxvk {
       // swap chain and render the HUD if we have one.
       auto contextObjects = ctx->beginExternalRendering();
 
-      cBlitter->present(contextObjects, cClearColor,
+      cBlitter->present(contextObjects, cHud, cClearColor,
         cBackBuffer, cDstRect, cSwapImage, cSrcRect);
 
       // Submit current command list and present
@@ -698,27 +702,26 @@ namespace dxvk {
 
 
   void D3D11SwapChain::CreateBlitter() {
-    Rc<hud::Hud> hud = hud::Hud::createHud(m_device);
+    m_hud = hud::Hud::createHud(m_device);
 
-    if (hud) {
-      hud->addItem<hud::HudClientApiItem>("api", 1, GetApiName());
+    if (m_hud) {
+      m_hud->addItem<hud::HudClientApiItem>("api", 1, GetApiName());
 
       if (m_latency) {
-        m_latencyHud = hud->addItem<hud::HudLatencyItem>("latency", 4);
+        m_latencyHud = m_hud->addItem<hud::HudLatencyItem>("latency", 4);
         FramePacer* framePacer = dynamic_cast<FramePacer*>(m_latency.ptr());
         if (framePacer) {
           m_renderLatencyHud = reinterpret_cast<hud::HudRenderLatencyItem*>(
-            hud->getItem<hud::HudRenderLatencyItem>().ptr() );
+            m_hud->getItem<hud::HudRenderLatencyItem>().ptr() );
           m_jitterHud = reinterpret_cast<hud::HudJitterItem*>(
-            hud->getItem<hud::HudJitterItem>().ptr() );
+            m_hud->getItem<hud::HudJitterItem>().ptr() );
           m_latencyDetailsHud = reinterpret_cast<hud::HudLatencyDetailsItem*>(
-            hud->getItem<hud::HudLatencyDetailsItem>().ptr() );
+            m_hud->getItem<hud::HudLatencyDetailsItem>().ptr() );
         }
       }
     }
 
-    m_hasHud = hud && !hud->empty();
-    m_blitter = new DxvkSwapchainBlitter(m_device, std::move(hud));
+    m_blitter = new DxvkSwapchainBlitter(m_device);
   }
 
 

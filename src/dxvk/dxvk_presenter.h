@@ -8,11 +8,11 @@
 #include "../util/log/log.h"
 
 #include "../util/util_error.h"
-#include "../util/util_fps_limiter.h"
 #include "../util/util_math.h"
 #include "../util/util_string.h"
 
 #include "../util/sync/sync_signal.h"
+#include "../util/sync/sync_ticketlock.h"
 
 #include "../vulkan/vulkan_loader.h"
 
@@ -54,6 +54,15 @@ namespace dxvk {
   };
 
   /**
+   * \brief Timing info for the last presented frame
+   */
+  struct PresenterTimingFeedback {
+    uint64_t frameId = 0u;
+    uint64_t presentTimeLocal = 0u;
+    uint64_t presentTimeHost = 0u;
+  };
+
+  /**
    * \brief Queued frame
    */
   struct PresenterFrame {
@@ -61,11 +70,11 @@ namespace dxvk {
     Rc<DxvkLatencyTracker>  tracker         = nullptr;
     VkPresentModeKHR        mode            = VK_PRESENT_MODE_FIFO_KHR;
     VkResult                result          = VK_NOT_READY;
-    uint64_t                targetTime      = 0u;
-    uint64_t                targetDeadline  = 0u;
+    uint64_t                targetTimeHost  = 0u;
+    VkPresentStageFlagsEXT  targetStage     = 0u;
+    uint64_t                deadlineHost    = 0u;
     uint64_t                timingDomainId  = 0u;
-    bool                    isTimed         = false;
-    bool                    doWait          = false;
+    VkPresentStageFlagsEXT  stageQueries    = 0u;
   };
 
   /**
@@ -82,7 +91,6 @@ namespace dxvk {
    *
    * Used for timestamp calibration. Reference times are given in units
    * of nanoseconds, except for QPC which is given in raw QPC ticks.
-   * QPC will be unavailable in dxvk-native environments.
    */
   struct PresenterTimeDomain {
     VkTimeDomainKHR timeDomain = VK_TIME_DOMAIN_MAX_ENUM_KHR;
@@ -126,19 +134,8 @@ namespace dxvk {
     bool absoluteTiming = false;
     uint64_t timeDomainId = 0u;
     uint64_t frameIntervalNs = 0u;
-    uint64_t referenceTime = 0u;
-    uint64_t referenceFrameId = 0u;
-    uint64_t lastFrameTimeLocal = 0u;
-    uint64_t lastFrameTimeQpc = 0u;
-    uint64_t lastFrameId = 0u;
-  };
-
-  /**
-   * \brief Timing info for the last presented frame
-   */
-  struct PresenterTimingFeedback {
-    uint64_t frameId = 0u;
-    uint64_t presentTime = 0u;
+    PresenterTimingFeedback reference = {};
+    PresenterTimingFeedback lastReport = {};
   };
 
   /**
@@ -149,8 +146,7 @@ namespace dxvk {
    * window system integration.
    */
   class Presenter : public RcObject {
-    static constexpr size_t FrameQueueSize = 32u;
-    static constexpr size_t MaxFrameQueueSize = 256u;
+    static constexpr size_t FrameQueueSize = 64u;
   public:
 
     Presenter(
@@ -419,20 +415,20 @@ namespace dxvk {
     std::atomic<uint64_t>       m_ptRefreshIntervalUs = { 0 };
 
     alignas(CACHE_LINE_SIZE)
-    dxvk::mutex                             m_timingMutex;
+    sync::TicketLock                        m_timingMutex;
 
     std::optional<PresenterTimeDomainInfo>  m_timingDomains;
     std::optional<PresenterDisplayInfo>     m_timingDisplayInfo;
     PresenterTimingInfo                     m_timingMode = { };
     PresenterTimingFeedback                 m_timingFeedback = {};
-    uint32_t                                m_timingQueueSize = FrameQueueSize;
 
     double                      m_frameRateLimit = 0.0;
 
-    alignas(CACHE_LINE_SIZE)
-    FpsLimiter                  m_fpsLimiter;
+    uint64_t                    m_reportQueueAddId = 0u;
+    uint64_t                    m_reportQueueTakeId = 0u;
 
     bool                        m_hasGamescopeFenceSignalBug = false;
+    bool                        m_hasNvidiaFenceSignalBug = false;
 
     static const std::array<std::pair<VkColorSpaceKHR, VkColorSpaceKHR>, 2> s_colorSpaceFallbacks;
 
@@ -488,15 +484,23 @@ namespace dxvk {
 
     bool recalibrateTimeDomains();
 
-    bool updatePresentTiming(uint64_t frameId, FramePacer* pacer);
+    PresenterTimingFeedback updatePresentTimingFeedback(
+            uint64_t                  frameId,
+            VkPresentStageFlagsEXT    queryStages,
+            FramePacer*               pacer);
 
-    void commitTimingFeedback(
-      const PresenterTimingFeedback&  feedback);
+    PresenterTimingFeedback commitTimingFeedback(
+      const PresenterTimingFeedback&  feedback,
+            bool                      updateReference);
+
+    PresenterTimingFeedback computeFrameTargetTime(
+            uint64_t                  frameId) const;
 
     bool waitUntilFrameTargetTime(
       const PresenterFrame&           frame);
 
-    bool hasQpcDomain();
+    bool hasTimeDomain(
+            VkTimeDomainKHR           timeDomain) const;
 
     uint64_t translateTimestamp(
             VkTimeDomainKHR           srcTimeDomain,
@@ -524,6 +528,9 @@ namespace dxvk {
             PresenterSync&            sync);
 
     void pushFrame(const PresenterFrame& frame);
+
+    const PresenterFrame* findFrameEntry(
+            uint64_t                  frameId) const;
 
     void runFrameThread();
 

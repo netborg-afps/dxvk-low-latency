@@ -8,7 +8,7 @@ namespace dxvk::hud {
   HudRenderLatencyItem::~HudRenderLatencyItem() { }
 
 
-  void HudRenderLatencyItem::update(dxvk::high_resolution_clock::time_point time) {
+  void HudRenderLatencyItem::update(Presenter& presenter, dxvk::high_resolution_clock::time_point time) {
 
     const Rc<DxvkLatencyTracker> tracker = m_tracker;
     const FramePacer* framePacer = dynamic_cast<FramePacer*>( tracker.ptr() );
@@ -55,7 +55,7 @@ namespace dxvk::hud {
   HudJitterItem::~HudJitterItem() { }
 
 
-  void HudJitterItem::update(dxvk::high_resolution_clock::time_point time) {
+  void HudJitterItem::update(Presenter& presenter, dxvk::high_resolution_clock::time_point time) {
 
     const Rc<DxvkLatencyTracker> tracker = m_tracker;
     FramePacer* framePacer = dynamic_cast<FramePacer*>( tracker.ptr() );
@@ -123,7 +123,7 @@ namespace dxvk::hud {
   HudLatencyDetailsItem::~HudLatencyDetailsItem() { }
 
 
-  void HudLatencyDetailsItem::update(dxvk::high_resolution_clock::time_point time) {
+  void HudLatencyDetailsItem::update(Presenter& presenter, dxvk::high_resolution_clock::time_point time) {
 
     const Rc<DxvkLatencyTracker> tracker = m_tracker;
     FramePacer* framePacer = dynamic_cast<FramePacer*>( tracker.ptr() );
@@ -155,8 +155,7 @@ namespace dxvk::hud {
       bool presentTiming = framePacer->m_device->features().extPresentTiming.presentTiming;
 
       if (framePacer->getFramePacerMode()->getPresentMode() == VK_PRESENT_MODE_FIFO_KHR
-        && (presentTiming || (framePacer->getMode() || std::chrono::duration_cast<std::chrono::milliseconds>(
-          high_resolution_clock::now() - FpsLimiter::m_lastActive.load()).count() > 3000)) ) {
+        && (presentTiming || framePacer->getMode()) ) {
         const LatencyStats* presentStats = framePacer->getPresentStats();
         if (presentStats) {
           int32_t p50 = presentStats->getPercentile(0.5);

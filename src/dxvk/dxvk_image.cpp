@@ -62,7 +62,7 @@ namespace dxvk {
     D3DKMT_ACQUIREKEYEDMUTEX acquire = { };
     acquire.hKeyedMutex = m_kmtLocal;
     acquire.Key = key;
-    acquire.pTimeout = &timeout;
+    acquire.pTimeout = milliseconds == INFINITE ? nullptr : &timeout;
 
     NTSTATUS status = D3DKMTAcquireKeyedMutex(&acquire);
 
@@ -337,7 +337,9 @@ namespace dxvk {
     allocationInfo.resourceCookie = cookie();
     allocationInfo.properties = m_properties;
     allocationInfo.mode = mode;
-    allocationInfo.handleType = m_info.sharing.type;
+
+    if (m_shared)
+      allocationInfo.handleType = m_info.sharing.type;
 
     if (m_info.transient)
       allocationInfo.mode.set(DxvkAllocationMode::NoDedicated);

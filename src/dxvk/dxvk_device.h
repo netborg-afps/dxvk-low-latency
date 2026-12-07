@@ -682,6 +682,12 @@ namespace dxvk {
             uint64_t                  submissionId);
 
     /**
+     * \brief Sets queue submission timeout
+     * \param [in] timeout Timeout, in nanoseconds
+     */
+    void setSubmissionTimeout(uint64_t timeout);
+
+    /**
      * \brief Locks submission queue
      * 
      * Since Vulkan queues are only meant to be accessed
@@ -773,7 +779,7 @@ namespace dxvk {
     sync::Spinlock              m_statLock;
     DxvkStatCounters            m_statCounters;
 
-    DxvkRecycler<DxvkCommandList, 16> m_recycledCommandLists;
+    DxvkRecycler<DxvkCommandList, MaxNumQueuedCommandBuffers> m_recycledCommandLists;
 
     DxvkSubmissionQueue         m_submissionQueue;
 

@@ -148,7 +148,6 @@ namespace dxvk {
     VkDeviceSize      memoryBudget  = 0u;
     VkMemoryHeap      properties    = { };
     bool              enforceBudget = false;
-    bool              enableEviction = false;
   };
 
 
@@ -1133,6 +1132,8 @@ namespace dxvk {
       DxvkRelocationEntry,
       RelocationOrdering>       m_entries;
 
+    DxvkResourceMemoryInfo      m_lastKey = {};
+
   };
 
 
@@ -1459,6 +1460,11 @@ namespace dxvk {
     uint32_t countEmptyChunksInPool(
       const DxvkMemoryPool&       pool) const;
 
+    void freeEmptyChunksForType(
+            DxvkMemoryType&       type,
+            VkDeviceSize          allocationSize,
+            high_resolution_clock::time_point time);
+
     void freeEmptyChunksInHeap(
       const DxvkMemoryHeap&       heap,
             VkDeviceSize          allocationSize,
@@ -1491,7 +1497,7 @@ namespace dxvk {
       const DxvkDeviceMemory&     memory,
       const DxvkAllocationInfo&   allocationInfo);
 
-    DxvkResourceAllocation* createAllocation(
+    DxvkResourceAllocation* allocateSparsePageTable(
             DxvkSparsePageTable*  sparsePageTable,
       const DxvkAllocationInfo&   allocationInfo);
 
