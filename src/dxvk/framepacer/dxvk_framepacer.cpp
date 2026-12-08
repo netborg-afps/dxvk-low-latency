@@ -16,7 +16,8 @@ namespace dxvk {
 
   FramePacer::FramePacer( DxvkDevice* device, const DxvkOptions& options, uint64_t firstFrameId )
   : m_device(device), m_latencyMarkers(firstFrameId),
-    m_calibratedSwapchainTimestamps(device), m_calibratedDeviceTimestamps(device) {
+    m_calibratedSwapchainTimestamps(device), m_calibratedDeviceTimestamps(device),
+    m_customReflexFenceTimeout(options.customReflexFenceTimeout) {
     // We'll default to LOW_LATENCY, which generally provides the best "input lag"
     // along with time consistency and often appears the smoothest too.
     // MAX_FRAME_LATENCY can have advantages in some games like God of War that provide inconsistent
@@ -95,6 +96,9 @@ namespace dxvk {
         m_mode = std::make_unique<MinLatencyMode>(mode, &m_latencyMarkers, &m_frameSync, firstFrameId);
         break;
     }
+
+    if (m_customReflexFenceTimeout != 200)
+      Logger::info( str::format("  customReflexFenceTimeout: ", m_customReflexFenceTimeout) );
 
     for (auto& gpuStart: m_gpuStarts) {
       gpuStart.store(0);

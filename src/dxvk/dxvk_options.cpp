@@ -28,8 +28,8 @@ namespace dxvk {
     allowFse              = config.getOption<bool>    ("dxvk.allowFse",               false);
     framePace             = config.getOption<std::string>("dxvk.framePace",           "");
     lowLatencyOffset      = config.getOption<int32_t> ("dxvk.lowLatencyOffset",       0);
-    lowLatencyAllowCpuFramesOverlap
-                          = config.getOption<bool>    ("dxvk.lowLatencyAllowCpuFramesOverlap", true);
+    lowLatencyAllowCpuFramesOverlap = config.getOption<bool>    ("dxvk.lowLatencyAllowCpuFramesOverlap", true);
+    customReflexFenceTimeout = std::max(2, config.getOption<int32_t>("dxvk.customReflexFenceTimeout", 200));
     deviceFilter          = config.getOption<std::string>("dxvk.deviceFilter",        "");
     lowerSinCos           = config.getOption<Tristate>("dxvk.lowerSinCos",            Tristate::Auto);
     tilerMode             = config.getOption<Tristate>("dxvk.tilerMode",              Tristate::Auto);

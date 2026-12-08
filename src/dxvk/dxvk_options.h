@@ -81,6 +81,9 @@ namespace dxvk {
     /// the cpu-part of the previous one, when low-latency frame pacing is used.
     bool lowLatencyAllowCpuFramesOverlap;
 
+    /// Workaround games having issues using Reflex markers correctly (milliseconds)
+    uint32_t customReflexFenceTimeout;
+
     /// Whether to enable tiler optimizations
     Tristate tilerMode = Tristate::Auto;
 

@@ -55,7 +55,7 @@ namespace dxvk {
 
     void sleep( uint64_t frameId, time_point lastFrameStart ) {
       // wait for finished rendering of a previous frame, typically the one before last
-      if (m_frameSync.waitRenderFinished(frameId, 200)) {
+      if (m_frameSync.waitRenderFinished(frameId, getFenceTimeout())) {
         // potentially wait some more if the cpu gets too much ahead
         m_mode->startFrame(frameId, lastFrameStart);
       }
@@ -363,6 +363,12 @@ namespace dxvk {
       }
     }
 
+    uint32_t getFenceTimeout() {
+      if (m_reflexEnabled.load(std::memory_order_relaxed))
+        return m_customReflexFenceTimeout;
+      return 200;
+    }
+
     std::unique_ptr<FramePacerMode> m_mode;
     LatencyMarkersStorage m_latencyMarkers;
     FrameMapping m_frameMapping;
@@ -380,6 +386,8 @@ namespace dxvk {
     CalibratedSwapchainTimestamps m_calibratedSwapchainTimestamps;
     CalibratedDeviceTimestamps m_calibratedDeviceTimestamps;
     sync::RingbufferAllocator<VkQueryPool, 256> m_queryPools;
+
+    const uint32_t m_customReflexFenceTimeout;
 
   };
 

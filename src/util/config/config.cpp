@@ -514,6 +514,12 @@ namespace dxvk {
     { R"(\\SkyrimSE\.exe$)", {{
       { "d3d11.cachedDynamicResources",        "a" },
     }} },
+    /* Quake Champions: Reflex markers sometimes  *
+     * have a hiccup to track frames correctly,   *
+     * in particular when using teleporters.      */
+    { R"(\\QuakeChampions\.exe$)", {{
+      { "dxvk.customReflexFenceTimeout",       "7" },
+    }} },
 
     /**********************************************/
     /* D3D9 GAMES                                 */
