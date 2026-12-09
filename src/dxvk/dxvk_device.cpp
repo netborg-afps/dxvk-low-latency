@@ -41,10 +41,13 @@ namespace dxvk {
       m_shaderCache = DxvkShaderCache::getInstance();
 
     logBindingModel();
+
+    m_pacer = new FramePacer(this, m_options, 1);
   }
   
   
   DxvkDevice::~DxvkDevice() {
+    _INFO("Destroying DxvkDevice");
     if (m_kmtLocal) {
       D3DKMT_DESTROYDEVICE destroy = { };
       destroy.hDevice = m_kmtLocal;
@@ -65,6 +68,8 @@ namespace dxvk {
     // Stop workers explicitly in order to prevent
     // access to structures that are being destroyed.
     m_objects.pipelineManager().stopWorkerThreads();
+
+    delete m_pacer;
   }
 
 

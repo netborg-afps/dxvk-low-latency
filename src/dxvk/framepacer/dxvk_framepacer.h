@@ -39,12 +39,11 @@ namespace dxvk {
     FramePacer( DxvkDevice* device, const DxvkOptions& options, uint64_t firstFrameId );
     ~FramePacer();
 
-    void sleepAndBeginFrame(
-            uint64_t                  frameId,
-            double                    maxFrameRate) {
+    void sleepAndBeginFrame() {
       if (m_reflexEnabled.load( std::memory_order_acquire ))
         return;
 
+      uint64_t frameId = m_frameSync.appFinished.value() + 1;
       LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
       LatencyMarkers* m_prev = m_latencyMarkers.getMarkers(frameId-1);
 
@@ -53,6 +52,7 @@ namespace dxvk {
     }
 
     void sleep( uint64_t frameId, time_point lastFrameStart ) {
+      _INFO( "sleep for frameId ", frameId );
       // wait for finished rendering of a previous frame, typically the one before last
       if (m_frameSync.waitRenderFinished(frameId, 200)) {
         // potentially wait some more if the cpu gets too much ahead
@@ -60,7 +60,9 @@ namespace dxvk {
       }
     }
 
-    void notifyCpuPresentEnd( uint64_t frameId ) {
+    void notifyAppPresent() {
+      uint64_t frameId = m_frameSync.appFinished.value() + 1;
+      _INFO( frameId, " app present" );
       LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
       LatencyMarkers* m_next = m_latencyMarkers.getMarkers(frameId+1);
 
@@ -72,18 +74,41 @@ namespace dxvk {
     }
 
     // the frame has been displayed to the screen
-    void notifyGpuPresentEnd( uint64_t frameId ) {
-      notifyGpuPresentEnd(frameId, high_resolution_clock::now());
+    void notifyGpuPresentEnd( uint64_t presentId ) {
+      notifyGpuPresentEnd(presentId, high_resolution_clock::now());
     }
 
-    void notifyGpuPresentEnd( uint64_t frameId, time_point t ) {
+    void notifyGpuPresentEnd( uint64_t presentId, time_point t ) {
+      // map the presentId to the respective frameId
+      uint64_t frameId = 0;
+      uint64_t cpuFinished = m_frameSync.cpuFinished.value();
+      uint64_t minValue = cpuFinished > 4 ? cpuFinished - 4 : 0;
+      for (uint64_t cpuId = cpuFinished; cpuId > 0 && cpuId > minValue; --cpuId ) {
+        const LatencyMarkers* m = m_latencyMarkers.getConstMarkers(cpuId);
+        if (m->presentId == presentId) {
+          frameId = cpuId;
+          break;
+        }
+      }
+
+      if (frameId == 0) {
+        _WARN( "frameId not found for presentId ", presentId );
+        return;
+      }
+
+      if (m_frameSync.frameFinished.value() >= frameId) {
+        _WARN( "frame for presentId ", presentId, " arrived too late (out of order)" );
+        return;
+      }
+
+      _INFO( frameId, " display present (frame complete)" );
       m_latencyMarkers.registerFrameEnd(frameId, t);
       m_mode->endFrame(frameId);
       m_frameSync.signalFrameFinished(frameId);
       trackStats(frameId);
     }
 
-    void notifyGpuPresentEnd( uint64_t frameId, uint64_t swapchainTimestamp, VkPresentStageFlagsEXT stageFlags, VkTimeDomainKHR timeDomain, uint64_t timeDomainId, uint64_t reportTimeQpc ) {
+    void notifyGpuPresentEnd( uint64_t presentId, uint64_t swapchainTimestamp, VkPresentStageFlagsEXT stageFlags, VkTimeDomainKHR timeDomain, uint64_t timeDomainId, uint64_t reportTimeQpc ) {
       time_point t = high_resolution_clock::get_time_from_counter(reportTimeQpc);
       if (!reportTimeQpc) {
         m_calibratedSwapchainTimestamps.calibrate(stageFlags, timeDomain, timeDomainId);
@@ -91,28 +116,31 @@ namespace dxvk {
           ? high_resolution_clock::now()
           : m_calibratedSwapchainTimestamps.getHostTimestamp(swapchainTimestamp);
       }
-      notifyGpuPresentEnd(frameId, t);
+      notifyGpuPresentEnd(presentId, t);
     }
 
-    void notifySubmit( uint64_t frameId ) {
+    void notifySubmit() {
+      uint64_t frameId = m_frameSync.cpuFinished.value() + 1;
       LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
       m->gpuSubmit.push_back(high_resolution_clock::now());
     }
 
-    void notifyPresent( uint64_t frameId ) {
+    void notifyPresent( uint64_t presentId ) {
       // dx to vk translation is finished
-      if (frameId != 0) {
-        LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
-        LatencyMarkers* next = m_latencyMarkers.getMarkers(frameId+1);
-        m->csFinished = high_resolution_clock::now();
-        next->gpuSubmit.clear();
+      uint64_t frameId = m_frameSync.cpuFinished.value() + 1;
+      _INFO( frameId, " cs present" );
+      LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
+      LatencyMarkers* next = m_latencyMarkers.getMarkers(frameId+1);
+      m->csFinished = high_resolution_clock::now();
+      m->presentId = presentId;
+      next->gpuSubmit.clear();
 
-        m_frameSync.signalCsFinished(frameId);
-        m_latencyMarkers.m_timeline.cpuFinished.store(frameId);
-      }
+      m_frameSync.signalCpuFinished(frameId);
+      m_latencyMarkers.m_timeline.cpuFinished.store(frameId);
     }
 
-    void notifyQueueSubmit( uint64_t frameId ) {
+    void notifyQueueSubmit() {
+      uint64_t frameId = m_frameSync.queueFinished.value() + 1;
       auto now = high_resolution_clock::now();
       LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
       m->gpuQueueSubmit.push_back(now);
@@ -120,17 +148,19 @@ namespace dxvk {
       m_mode->notifyQueueSubmit(frameId, now);
     }
 
-    void notifyQueuePresentBegin( uint64_t frameId ) {
-      if (frameId != 0) {
-        auto now = high_resolution_clock::now();
-        LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
-        LatencyMarkers* next = m_latencyMarkers.getMarkers(frameId+1);
-        next->gpuQueueSubmit.clear();
-        queueSubmitCheckGpuStart(frameId, m, now);
-      }
+    void notifyQueuePresent() {
+      uint64_t frameId = m_frameSync.queueFinished.value() + 1;
+      _INFO( frameId, " vulkan present" );
+      auto now = high_resolution_clock::now();
+      LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
+      LatencyMarkers* next = m_latencyMarkers.getMarkers(frameId+1);
+      next->gpuQueueSubmit.clear();
+      queueSubmitCheckGpuStart(frameId, m, now);
+      m_frameSync.queueFinished.signal(frameId);
     }
 
-    void notifyGpuExecutionEnd( uint64_t frameId, VkQueryPool* queryPool ) {
+    void notifyGpuExecutionEnd( VkQueryPool* queryPool ) {
+      uint64_t frameId = m_frameSync.gpuFinished.value() + 1;
       LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
 
       if (queryPool == nullptr) {
@@ -161,29 +191,26 @@ namespace dxvk {
       m_queryPools.free(queryPool);
     }
 
-    virtual void notifyGpuPresentBegin( uint64_t frameId ) {
-      // we get frameId == 0 for repeated presents (SyncInterval)
-      if (frameId != 0) {
-        LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
-        LatencyMarkers* next = m_latencyMarkers.getMarkers(frameId+1);
-        assert( !m->gpuReady.empty() );
-        auto t = m->gpuReady.back();
-        m->gpuFinished = t;
-        next->gpuReady.clear();
-        next->gpuReady.push_back(t);
-        m_mode->notifyGpuReady(frameId+1, t);
-        m_calibratedDeviceTimestamps.calibrate();
+    void notifyGpuPresentBegin() {
+      uint64_t frameId = m_frameSync.gpuFinished.value() + 1;
+      _INFO( frameId, " gpu frame complete" );
+      LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
+      LatencyMarkers* next = m_latencyMarkers.getMarkers(frameId+1);
+      assert( !m->gpuReady.empty() );
+      auto t = m->gpuReady.back();
+      m->gpuFinished = t;
+      next->gpuReady.clear();
+      next->gpuReady.push_back(t);
+      m_mode->notifyGpuReady(frameId+1, t);
+      m_calibratedDeviceTimestamps.calibrate();
 
-        gpuExecutionCheckGpuStart(frameId+1, next, t);
+      gpuExecutionCheckGpuStart(frameId+1, next, t);
 
-        if (unlikely(m->start == time_point{}))
-          _WARN( "m->start == time_point{}" );
-        m_latencyAverage.push( LatencyMarkers::diff(m->gpuFinished, m->start) );
-        m_latencyMarkers.m_timeline.gpuFinished.store(frameId);
-        finishRender(frameId);
-        m_frameSync.signalRenderFinished(frameId);
-        m_gpuStarts[ (frameId-1) % m_gpuStarts.size() ].store(0);
-      }
+      m_latencyAverage.push( LatencyMarkers::diff(m->gpuFinished, m->start) );
+      m_latencyMarkers.m_timeline.gpuFinished.store(frameId);
+      m_frameSync.signalRenderFinished(frameId);
+      finishRender(frameId);
+      m_gpuStarts[ (frameId-1) % m_gpuStarts.size() ].store(0);
     }
 
     void finishRender( uint64_t frameId ) {
@@ -199,12 +226,13 @@ namespace dxvk {
         _INFO( frameId, " m->start not set, skipping frame analysis \n" );
         return;
       }
+      m_latencyAverage.push( LatencyMarkers::diff(m->gpuFinished, m->start) );
       m_mode->finishRender(frameId);
       _INFO( frameId, " finished render " );
     }
 
     int64_t registerExternalId( uint64_t externalId, const FrameInfo& frameInfo ) {
-      uint64_t cpuId = m_frameSync.m_fenceAppFinished.value() + 1;
+      uint64_t cpuId = m_frameSync.appFinished.value() + 1;
 
       uint64_t id = m_frameMapping.getFrameId(cpuId);
       if (id && id != externalId) {

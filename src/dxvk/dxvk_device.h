@@ -26,7 +26,9 @@
 #include "dxvk_unbound.h"
 
 namespace dxvk {
-  
+
+  class FramePacer;
+
   class DxvkInstance;
   class DxvkShaderCache;
 
@@ -736,7 +738,12 @@ namespace dxvk {
      * used by the GPU can be safely destroyed.
      */
     void waitForIdle();
-    
+
+
+    FramePacer* getPacer() {
+      return m_pacer;
+    }
+
   private:
     
     DxvkOptions                 m_options;
@@ -766,6 +773,8 @@ namespace dxvk {
     DxvkSubmissionQueue         m_submissionQueue;
 
     Rc<DxvkShaderCache>         m_shaderCache;
+
+    FramePacer*                 m_pacer;
 
     DxvkDevicePerfHints getPerfHints();
 

@@ -113,10 +113,11 @@ namespace dxvk {
     timeline.gpuFinished.store   ( firstFrameId-1 );
     timeline.frameFinished.store ( firstFrameId-1 );
 
+    m_frameSync.signalAppFinished    ( firstFrameId-1 );
+    m_frameSync.signalCpuFinished    ( firstFrameId-1 );
     m_frameSync.signalGpuStart       ( firstFrameId-1 );
     m_frameSync.signalRenderFinished ( firstFrameId-1 );
     m_frameSync.signalFrameFinished  ( firstFrameId-1 );
-    m_frameSync.signalCsFinished     ( firstFrameId );
 
     if (m_calibratedDeviceTimestamps.isEnabled()) {
       VkQueryPoolCreateInfo queryPoolInfo = {};

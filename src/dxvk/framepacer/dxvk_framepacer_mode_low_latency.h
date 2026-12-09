@@ -78,10 +78,10 @@ namespace dxvk {
       using std::chrono::duration_cast;
 
       if (!m_allowCpuFramesOverlap)
-        if (!m_frameSync->m_fenceCsFinished.wait( frameId-1, 100 ))
+        if (!m_frameSync->cpuFinished.wait( frameId-1, 100 ))
           return;
 
-      if (!m_frameSync->m_fenceGpuStart.wait( frameId-1, 125 ))
+      if (!m_frameSync->gpuStart.wait( frameId-1, 125 ))
         return;
 
       time_point now = high_resolution_clock::now();
@@ -125,7 +125,7 @@ namespace dxvk {
           + microseconds(props.optimizedGpuTime - targetGpuTime);
       }
       else {
-        m_frameSync->m_fenceGpuFinished.wait( frameId-1, 90 );
+        m_frameSync->gpuFinished.wait( frameId-1, 90 );
       }
 
       // react to newer v-blank info or newer gpu completion if available

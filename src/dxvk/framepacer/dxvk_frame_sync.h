@@ -10,31 +10,33 @@ namespace dxvk {
   public:
 
     void waitRenderFinished( uint64_t frameId ) {
-      if (m_waitIsActive) m_fenceGpuFinished.wait(frameId-m_waitLatency); }
+      if (m_waitIsActive) gpuFinished.wait(frameId-m_waitLatency); }
 
     bool waitRenderFinished( uint64_t frameId, DWORD timeout ) {
-      if (m_waitIsActive) return m_fenceGpuFinished.wait(frameId-m_waitLatency, timeout); return false; }
+      if (m_waitIsActive) return gpuFinished.wait(frameId-m_waitLatency, timeout); return false; }
 
     void signalRenderFinished( uint64_t frameId ) {
-      if (m_signalIsActive) m_fenceGpuFinished.signal(frameId); }
+      if (m_signalIsActive) gpuFinished.signal(frameId); }
 
     void signalFrameFinished( uint64_t frameId ) {
-      if (m_signalIsActive) m_fenceFrameFinished.signal(frameId); }
+      if (m_signalIsActive) frameFinished.signal(frameId); }
 
     void signalAppFinished( uint64_t frameId ) {
-      if (m_signalIsActive) m_fenceAppFinished.signal(frameId); }
+      if (m_signalIsActive) appFinished.signal(frameId); }
 
     void signalGpuStart( uint64_t frameId ) {
-      if (m_signalIsActive) m_fenceGpuStart.signal(frameId); }
+      if (m_signalIsActive) gpuStart.signal(frameId); }
 
-    void signalCsFinished( uint64_t frameId ) {
-      if (m_signalIsActive) m_fenceCsFinished.signal(frameId); }
+    void signalCpuFinished( uint64_t frameId ) {
+      if (m_signalIsActive) cpuFinished.signal(frameId); }
 
-    sync::Fence m_fenceAppFinished;
-    sync::Fence m_fenceGpuStart;
-    sync::Fence m_fenceGpuFinished;
-    sync::Fence m_fenceFrameFinished;
-    sync::Fence m_fenceCsFinished;
+    sync::Fence appStarted    = { sync::Fence(0) };
+    sync::Fence appFinished   = { sync::Fence(0) };
+    sync::Fence cpuFinished   = { sync::Fence(0) };
+    sync::Fence queueFinished = { sync::Fence(0) };
+    sync::Fence gpuStart      = { sync::Fence(0) };
+    sync::Fence gpuFinished   = { sync::Fence(0) };
+    sync::Fence frameFinished = { sync::Fence(0) };
 
     std::atomic< bool > m_waitIsActive   = { true };
     std::atomic< bool > m_signalIsActive = { true };

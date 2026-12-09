@@ -47,6 +47,7 @@ namespace dxvk {
     std::vector<time_point> gpuQueueSubmit;
 
     time_point gpuProgressStart;
+    uint64_t presentId;
 
     int32_t getPresentationLatency() const {
       // due to different clock sources, values sometimes can be negative
