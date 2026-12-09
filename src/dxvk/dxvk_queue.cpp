@@ -48,9 +48,7 @@ namespace dxvk {
   void DxvkSubmissionQueue::submit(
           DxvkSubmitInfo            submitInfo,
           uint64_t                  submissionId) {
-    // todo merge
-//    if (latencyInfo.tracker)
-//      latencyInfo.tracker->notifySubmit(latencyInfo.frameId);
+    m_device->getPacer()->notifySubmit();
     std::unique_lock<dxvk::mutex> lock(m_mutex);
 
     m_finishCond.wait(lock, [this] {
@@ -68,9 +66,8 @@ namespace dxvk {
 
   void DxvkSubmissionQueue::present(
           DxvkPresentInfo           presentInfo) {
-    // todo merge
-//    if (latencyInfo.tracker)
-//      latencyInfo.tracker->notifyPresent(presentInfo.frameId);
+    _INFO(presentInfo.frameId, " present with sc ", (uintptr_t) presentInfo.presenter.ptr() );
+    m_device->getPacer()->notifyPresent(presentInfo.frameId);
     std::unique_lock<dxvk::mutex> lock(m_mutex);
 
     DxvkSubmitEntry entry = { };
@@ -159,10 +156,12 @@ namespace dxvk {
           m_callback(true);
 
         if (entry.submit.cmdList != nullptr) {
+          m_device->getPacer()->notifyQueueSubmit();
           status = entry.submit.cmdList->submit(
             m_semaphores, m_timelines);
           entry.timelines = m_timelines;
         } else if (entry.present.presenter != nullptr) {
+          m_device->getPacer()->notifyQueuePresent();
           status = entry.present.presenter->presentImage(entry.present.frameId,
             entry.present.latencyFrameId, entry.present.rects.size(),
             entry.present.rects.data());
@@ -189,9 +188,8 @@ namespace dxvk {
         } else {
           Logger::err(str::format("DxvkSubmissionQueue: Command submission failed: ", status));
           m_lastError = status;
-          // todo merge
-//          if (entry.latency.tracker)
-//            entry.latency.tracker->freeSubmitQueryPool(entry.submit.queryPool);
+
+          m_device->getPacer()->freeSubmitQueryPool(entry.submit.queryPool);
 
           if (status != VK_ERROR_DEVICE_LOST)
             m_device->waitForIdle();
@@ -255,12 +253,10 @@ namespace dxvk {
             status = VK_ERROR_DEVICE_LOST;
           }
 
-         // todo merge
-//          if (entry.latency.tracker) {
-//            if (status == VK_SUCCESS)
-//              entry.latency.tracker->notifyGpuExecutionEnd(entry.latency.frameId, entry.submit.queryPool);
-//            else entry.latency.tracker->freeSubmitQueryPool(entry.submit.queryPool);
-//          }
+          VkQueryPool* queryPool = status == VK_SUCCESS ? entry.submit.queryPool : nullptr;
+          m_device->getPacer()->notifyGpuExecutionEnd( queryPool );
+          if (status != VK_SUCCESS)
+            m_device->getPacer()->freeSubmitQueryPool(entry.submit.queryPool);
         }
 
         if (status == VK_ERROR_DEVICE_LOST && m_checkpoints)
@@ -277,10 +273,7 @@ namespace dxvk {
         // This is necessary since the front-end may want to explicitly
         // destroy the presenter object.
 
-        // todo merge
-//        if (entry.latency.tracker)
-//          entry.latency.tracker->notifyGpuPresentBegin(entry.present.frameId);
-
+        m_device->getPacer()->notifyGpuPresentBegin();
         entry.present.presenter->signalFrame(entry.present.frameId);
         entry.present.presenter = nullptr;
       }

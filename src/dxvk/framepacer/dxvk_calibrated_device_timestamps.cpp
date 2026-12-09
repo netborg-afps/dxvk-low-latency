@@ -80,7 +80,7 @@ namespace dxvk {
   }
 
 
-  int64_t getDiff( uint16_t numBits, uint64_t val1, uint64_t val2 ) {
+  int64_t CalibratedDeviceTimestamps::getDiff( uint16_t numBits, uint64_t val1, uint64_t val2 ) {
 
     assert( numBits < 64 );
     uint64_t mask = (1ULL << numBits)-1;

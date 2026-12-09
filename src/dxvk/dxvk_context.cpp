@@ -114,8 +114,7 @@ namespace dxvk {
 
     m_implicitResolves.cleanup(m_trackingId);
 
-    // todo merge
-    VkQueryPool* queryPool = nullptr;// m_latencyTracker ? m_latencyTracker->allocSubmitQueryPool() : nullptr;
+    VkQueryPool* queryPool = m_device->getPacer()->allocSubmitQueryPool();
     if (queryPool) {
       m_cmd->cmdResetQueryPool(DxvkCmdBuffer::ExecBuffer, *queryPool, 0, 1);
       m_cmd->cmdWriteTimestamp(DxvkCmdBuffer::ExecBuffer,

@@ -10,12 +10,7 @@ namespace dxvk::hud {
 
   void HudRenderLatencyItem::update(Presenter& presenter, dxvk::high_resolution_clock::time_point time) {
 
-    // todo merge
-//    const Rc<DxvkLatencyTracker> tracker = m_tracker;
-    const FramePacer* framePacer = nullptr; //dynamic_cast<FramePacer*>( tracker.ptr() );
-    if (!framePacer)
-      return;
-
+    const FramePacer* framePacer = presenter.getPacer();
     auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(time - m_lastUpdate);
 
     if (elapsed.count() >= UpdateInterval) {
@@ -58,11 +53,7 @@ namespace dxvk::hud {
 
   void HudJitterItem::update(Presenter& presenter, dxvk::high_resolution_clock::time_point time) {
 
-    // todo merge
-//    const Rc<DxvkLatencyTracker> tracker = m_tracker;
-    FramePacer* framePacer = nullptr;// dynamic_cast<FramePacer*>( tracker.ptr() );
-    if (!framePacer)
-      return;
+    FramePacer* framePacer = presenter.getPacer();
 
     if (!framePacer->m_enabledJitterTracking)
       framePacer->m_enabledJitterTracking.store(true);
@@ -127,11 +118,7 @@ namespace dxvk::hud {
 
   void HudLatencyDetailsItem::update(Presenter& presenter, dxvk::high_resolution_clock::time_point time) {
 
-    // todo merge
-//    const Rc<DxvkLatencyTracker> tracker = m_tracker;
-    FramePacer* framePacer = nullptr;// dynamic_cast<FramePacer*>( tracker.ptr() );
-    if (!framePacer)
-      return;
+    FramePacer* framePacer = presenter.getPacer();
 
     if (!framePacer->m_enabledGpuBufferTracking)
       framePacer->m_enabledGpuBufferTracking.store(true);

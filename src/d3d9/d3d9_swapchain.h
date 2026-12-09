@@ -181,10 +181,6 @@ namespace dxvk {
 
     Rc<hud::HudClientApiItem> m_apiHud;
 
-    Rc<hud::HudRenderLatencyItem>   m_renderLatencyHud;
-    Rc<hud::HudJitterItem>          m_jitterHud;
-    Rc<hud::HudLatencyDetailsItem>  m_latencyDetailsHud;
-
     std::optional<VkHdrMetadataEXT> m_hdrMetadata;
 
     D3D9VkExtSwapchain m_swapchainExt;

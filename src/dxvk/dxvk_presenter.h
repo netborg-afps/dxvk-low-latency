@@ -350,6 +350,8 @@ namespace dxvk {
      */
     PresenterLatencyInfo queryLatencyStats();
 
+    FramePacer* getPacer();
+
   private:
 
     Rc<DxvkDevice>              m_device;
@@ -494,8 +496,7 @@ namespace dxvk {
 
     PresenterTimingFeedback updatePresentTimingFeedback(
             uint64_t                  frameId,
-            VkPresentStageFlagsEXT    queryStages,
-            FramePacer*               pacer);
+            VkPresentStageFlagsEXT    queryStages);
 
     PresenterTimingFeedback commitTimingFeedback(
       const PresenterTimingFeedback&  feedback,

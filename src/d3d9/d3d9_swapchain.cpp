@@ -923,24 +923,10 @@ namespace dxvk {
       m_parent->FlushCsChunk();
     }
 
-    SyncFrameLatency();
+    m_device->getPacer()->notifyAppPresent();
+    m_device->getPacer()->sleepAndBeginFrame();
 
-    // todo merge
-//
-//    if (m_latencyTracker && status == VK_SUCCESS) {
-//      latencyStats = m_latencyTracker->getStatistics(m_wctx->frameId);
-//      m_latencyTracker->sleepAndBeginFrame(m_wctx->frameId + 1, std::abs(m_targetFrameRate));
-//
-//      m_parent->BeginFrame(m_latencyTracker, m_wctx->frameId + 1u);
-//    }
-//    if (m_renderLatencyHud)
-//      m_renderLatencyHud->updateLatencyTracker(m_latencyTracker);
-//
-//    if (m_jitterHud)
-//      m_jitterHud->updateLatencyTracker(m_latencyTracker);
-//
-//    if (m_latencyDetailsHud)
-//      m_latencyDetailsHud->updateLatencyTracker(m_latencyTracker);
+    SyncFrameLatency();
 
     // Rotate swap chain buffers so that the back
     // buffer at index 0 becomes the front buffer.
@@ -1086,21 +1072,6 @@ namespace dxvk {
 
     if (m_hud) {
       m_apiHud = m_hud->addItem<hud::HudClientApiItem>("api", 1, GetApiName());
-
-      // todo merge
-//      if (m_latencyTracking) {
-//        m_latencyHud = m_hud->addItem<hud::HudLatencyItem>("latency", 4);
-//        FramePacer* framePacer = dynamic_cast<FramePacer*>(m_latencyTracker.ptr());
-//        if (framePacer) {
-//          m_renderLatencyHud = reinterpret_cast<hud::HudRenderLatencyItem*>(
-//            m_hud->getItem<hud::HudRenderLatencyItem>().ptr() );
-//          m_jitterHud = reinterpret_cast<hud::HudJitterItem*>(
-//            m_hud->getItem<hud::HudJitterItem>().ptr() );
-//          m_latencyDetailsHud = reinterpret_cast<hud::HudLatencyDetailsItem*>(
-//            m_hud->getItem<hud::HudLatencyDetailsItem>().ptr() );
-//        }
-//      }
-
       m_hud->addItem<hud::HudSWVPState>("swvp", -1, m_parent);
 
 #ifdef DXVK_USE_UNMAPPABLE_MEMORY
@@ -1135,10 +1106,7 @@ namespace dxvk {
       }
 
       m_wctx->presenter->setFrameRateLimit(frameRate, GetActualFrameLatency());
-      // todo merge
-//      FramePacer* framePacer = dynamic_cast<FramePacer*>(m_latencyTracker.ptr());
-//      if (framePacer != nullptr)
-//        framePacer->setTargetFrameRate(frameRate);
+      m_device->getPacer()->setTargetFrameRate(frameRate);
       m_targetFrameRate = frameRate;
     }
   }

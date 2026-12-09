@@ -159,10 +159,6 @@ namespace dxvk {
 
     double                    m_targetFrameRate = 0.0;
 
-    Rc<hud::HudRenderLatencyItem>   m_renderLatencyHud;
-    Rc<hud::HudJitterItem>          m_jitterHud;
-    Rc<hud::HudLatencyDetailsItem>  m_latencyDetailsHud;
-
     Rc<DxvkImageView> GetBackBufferView();
 
     HRESULT PresentImage(
@@ -188,7 +184,6 @@ namespace dxvk {
     VkSurfaceFormatKHR GetSurfaceFormat(DXGI_FORMAT Format);
 
     Com<D3D11ReflexDevice> GetReflexDevice();
-    Com<D3D11CustomReflexDevice> GetCustomReflexDevice();
 
     VkRect2D ComputeSrcPresentRect() const;
 

@@ -1012,7 +1012,7 @@ namespace dxvk {
     D3D11ReflexDevice   m_d3d11Reflex;
     D3D11on12Device     m_d3d11on12;
     DXGIDXVKDevice      m_metaDevice;
-
+    
     D3D11CustomReflexDevice  m_d3d11CustomReflex;
 
     DXGIVkSwapChainFactory   m_dxvkFactory;

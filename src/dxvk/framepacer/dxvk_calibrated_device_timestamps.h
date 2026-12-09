@@ -31,6 +31,8 @@ namespace dxvk {
 
   private:
 
+    static int64_t getDiff( uint16_t numBits, uint64_t val1, uint64_t val2 );
+
     struct Calibration {
       using time_point = high_resolution_clock::time_point;
       uint64_t deviceTimestamp  = 0;

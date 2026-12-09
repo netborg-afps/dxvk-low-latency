@@ -8,15 +8,12 @@ namespace dxvk {
           D3D11DXGIDevice*        pContainer,
           D3D11Device*            pDevice)
   : m_container(pContainer), m_device(pDevice) {
-  // todo merge
-    auto dxvkDevice = pDevice->GetDXVKDevice();
-
-//    m_nvApi_pacingAdapter = new NvApi_PacingAdapter();
+    m_nvApi_pacingAdapter = new NvApi_PacingAdapter( pDevice->GetDXVKDevice()->getPacer() );
   }
 
 
   D3D11CustomReflexDevice::~D3D11CustomReflexDevice() {
-//    delete m_nvApi_pacingAdapter;
+    delete m_nvApi_pacingAdapter;
   }
 
 
@@ -43,8 +40,8 @@ namespace dxvk {
 
 
   HRESULT STDMETHODCALLTYPE D3D11CustomReflexDevice::LatencySleep() {
+    _INFO( "NvApi LatencySleep" );
     m_nvApi_pacingAdapter->sleepAndBeginFrame();
-
     return S_OK;
   }
 
@@ -53,7 +50,7 @@ namespace dxvk {
           BOOL                          LowLatencyEnable,
           BOOL                          LowLatencyBoost,
           UINT32                        MinIntervalUs) {
-    _INFO( str::format("SetLatencySleepMode() - enable:", LowLatencyEnable, ", minIntervalUs: ", MinIntervalUs) );
+    _INFO( "SetLatencySleepMode() - enable:", LowLatencyEnable, ", minIntervalUs: ", MinIntervalUs );
     m_nvApi_pacingAdapter->setLatencySleepMode(LowLatencyEnable, LowLatencyBoost, MinIntervalUs);
     return S_OK;
   }

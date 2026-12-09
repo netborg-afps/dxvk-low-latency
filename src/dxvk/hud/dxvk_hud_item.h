@@ -270,11 +270,6 @@ namespace dxvk::hud {
 
     ~HudRenderLatencyItem();
 
-// todo merge
-//    void updateLatencyTracker( const Rc<DxvkLatencyTracker>& tracker ) {
-//      m_tracker = tracker;
-//    }
-
     void update(Presenter& presenter, dxvk::high_resolution_clock::time_point time) override;
 
     HudPos render(
@@ -285,8 +280,6 @@ namespace dxvk::hud {
             HudPos              position) override;
 
   private:
-
-//    Rc<DxvkLatencyTracker> m_tracker;
 
     dxvk::high_resolution_clock::time_point m_lastUpdate
       = dxvk::high_resolution_clock::now();
@@ -308,11 +301,6 @@ namespace dxvk::hud {
 
     ~HudJitterItem();
 
-// todo merge
-//    void updateLatencyTracker( const Rc<DxvkLatencyTracker>& tracker ) {
-//      m_tracker = tracker;
-//    }
-
     void update(Presenter& presenter, dxvk::high_resolution_clock::time_point time) override;
 
     HudPos render(
@@ -323,8 +311,6 @@ namespace dxvk::hud {
             HudPos              position) override;
 
   private:
-
-//    Rc<DxvkLatencyTracker> m_tracker;
 
     dxvk::high_resolution_clock::time_point m_lastUpdate
       = dxvk::high_resolution_clock::now();
@@ -347,11 +333,6 @@ namespace dxvk::hud {
 
     ~HudLatencyDetailsItem();
 
-// todo merge
-//    void updateLatencyTracker( const Rc<DxvkLatencyTracker>& tracker ) {
-//      m_tracker = tracker;
-//    }
-
     void update(Presenter& presenter, dxvk::high_resolution_clock::time_point time) override;
 
     HudPos render(
@@ -362,8 +343,6 @@ namespace dxvk::hud {
             HudPos              position) override;
 
   private:
-
-//    Rc<DxvkLatencyTracker> m_tracker;
 
     dxvk::high_resolution_clock::time_point m_lastUpdate
       = dxvk::high_resolution_clock::now();

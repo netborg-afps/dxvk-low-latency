@@ -26,7 +26,7 @@
 #include "dxvk_unbound.h"
 
 namespace dxvk {
-
+  
   class FramePacer;
 
   class DxvkInstance;
@@ -738,7 +738,7 @@ namespace dxvk {
      * used by the GPU can be safely destroyed.
      */
     void waitForIdle();
-
+    
 
     FramePacer* getPacer() {
       return m_pacer;

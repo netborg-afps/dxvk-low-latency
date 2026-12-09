@@ -237,6 +237,7 @@ namespace dxvk {
 
   HRESULT STDMETHODCALLTYPE D3D11SwapChain::SetFrameLatency(
           UINT                      MaxLatency) {
+    _INFO("D3D11SwapChain::SetFrameLatency ", MaxLatency);
     if (MaxLatency == 0 || MaxLatency > DXGI_MAX_SWAP_CHAIN_BUFFERS)
       return DXGI_ERROR_INVALID_CALL;
 
@@ -283,15 +284,8 @@ namespace dxvk {
       hr = E_FAIL;
     }
 
-    // todo merge
-//    if (m_renderLatencyHud)
-//      m_renderLatencyHud->updateLatencyTracker(m_latency);
-//
-//    if (m_jitterHud)
-//      m_jitterHud->updateLatencyTracker(m_latency);
-//
-//    if (m_latencyDetailsHud)
-//      m_latencyDetailsHud->updateLatencyTracker(m_latency);
+    m_device->getPacer()->notifyAppPresent();
+    m_device->getPacer()->sleepAndBeginFrame();
 
     // Ensure to synchronize and release the frame latency semaphore
     // even if presentation failed with STATUS_OCCLUDED, or otherwise
@@ -364,10 +358,7 @@ namespace dxvk {
     if (m_presenter != nullptr)
       m_presenter->setFrameRateLimit(m_targetFrameRate, GetActualFrameLatency());
 
-    // todo merge
-//    FramePacer* framePacer = dynamic_cast<FramePacer*>(m_latency.ptr());
-//    if (framePacer != nullptr)
-//      framePacer->setTargetFrameRate(FrameRate);
+    m_device->getPacer()->setTargetFrameRate(FrameRate);
   }
 
 
@@ -636,20 +627,9 @@ namespace dxvk {
     m_presenter->setSurfaceExtent({ m_desc.Width, m_desc.Height });
     m_presenter->setFrameRateLimit(m_targetFrameRate, GetActualFrameLatency());
 
-    // todo merge
-//    m_latency = m_device->createLatencyTracker(m_presenter);
-//    m_presenter->registerLatencyTracker(m_latency);
-//
-//    if (m_parent->GetOptions()->useCustomReflex) {
-//      Com<D3D11CustomReflexDevice> reflex = GetCustomReflexDevice();
-//      if (FramePacer* pacer = dynamic_cast<FramePacer*> (m_latency.ptr()))
-//        reflex->RegisterFramePacer(pacer);
-//    } else {
-//      Com<D3D11ReflexDevice> reflex = GetReflexDevice();
-//      reflex->RegisterLatencyTracker(m_latency);
-//    }
-
-    m_dxgiDevice->GetReflexDevice()->RegisterSwapChain(this);
+    if (!m_parent->GetOptions()->useCustomReflex) {
+      m_dxgiDevice->GetReflexDevice()->RegisterSwapChain(this);
+    }
   }
 
 
@@ -729,20 +709,6 @@ namespace dxvk {
     if (m_hud)
       m_hud->addItem<hud::HudClientApiItem>("api", 1, GetApiName());
 
-    // todo merge
-//      if (m_latency) {
-//        m_latencyHud = m_hud->addItem<hud::HudLatencyItem>("latency", 4);
-//        FramePacer* framePacer = dynamic_cast<FramePacer*>(m_latency.ptr());
-//        if (framePacer) {
-//          m_renderLatencyHud = reinterpret_cast<hud::HudRenderLatencyItem*>(
-//            m_hud->getItem<hud::HudRenderLatencyItem>().ptr() );
-//          m_jitterHud = reinterpret_cast<hud::HudJitterItem*>(
-//            m_hud->getItem<hud::HudJitterItem>().ptr() );
-//          m_latencyDetailsHud = reinterpret_cast<hud::HudLatencyDetailsItem*>(
-//            m_hud->getItem<hud::HudLatencyDetailsItem>().ptr() );
-//        }
-//      }
-
     m_blitter = new DxvkSwapchainBlitter(m_device);
   }
 
@@ -810,14 +776,6 @@ namespace dxvk {
     m_parent->QueryInterface(__uuidof(ID3DLowLatencyDevice), reinterpret_cast<void**>(&llDevice));
 
     return static_cast<D3D11ReflexDevice*>(llDevice.ptr());
-  }
-
-
-  Com<D3D11CustomReflexDevice> D3D11SwapChain::GetCustomReflexDevice() {
-    Com<ID3DLowLatencyDevice> llDevice;
-    m_parent->QueryInterface(__uuidof(ID3DLowLatencyDevice), reinterpret_cast<void**>(&llDevice));
-
-    return static_cast<D3D11CustomReflexDevice*>(llDevice.ptr());
   }
 
 
