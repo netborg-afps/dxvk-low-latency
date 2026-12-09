@@ -47,10 +47,10 @@ namespace dxvk {
   
   void DxvkSubmissionQueue::submit(
           DxvkSubmitInfo            submitInfo,
-          DxvkLatencyInfo           latencyInfo,
           uint64_t                  submissionId) {
-    if (latencyInfo.tracker)
-      latencyInfo.tracker->notifySubmit(latencyInfo.frameId);
+    // todo merge
+//    if (latencyInfo.tracker)
+//      latencyInfo.tracker->notifySubmit(latencyInfo.frameId);
     std::unique_lock<dxvk::mutex> lock(m_mutex);
 
     m_finishCond.wait(lock, [this] {
@@ -60,7 +60,6 @@ namespace dxvk {
     DxvkSubmitEntry entry = { };
     entry.timeline = submissionId;
     entry.submit = std::move(submitInfo);
-    entry.latency = std::move(latencyInfo);
 
     m_submitQueue.push(std::move(entry));
     m_appendCond.notify_all();
@@ -68,17 +67,14 @@ namespace dxvk {
 
 
   void DxvkSubmissionQueue::present(
-          DxvkPresentInfo           presentInfo,
-          DxvkLatencyInfo           latencyInfo,
-          uint64_t                  submissionId) {
-    if (latencyInfo.tracker)
-      latencyInfo.tracker->notifyPresent(presentInfo.frameId);
+          DxvkPresentInfo           presentInfo) {
+    // todo merge
+//    if (latencyInfo.tracker)
+//      latencyInfo.tracker->notifyPresent(presentInfo.frameId);
     std::unique_lock<dxvk::mutex> lock(m_mutex);
 
     DxvkSubmitEntry entry = { };
-    entry.timeline = submissionId;
     entry.present = std::move(presentInfo);
-    entry.latency = std::move(latencyInfo);
 
     m_submitQueue.push(std::move(entry));
     m_appendCond.notify_all();
@@ -137,9 +133,6 @@ namespace dxvk {
   void DxvkSubmissionQueue::submitCmdLists() {
     env::setThreadName("dxvk-submit");
 
-    uint64_t trackedSubmitId = 0u;
-    uint64_t trackedPresentId = 0u;
-
     while (!m_stopped.load()) {
       DxvkSubmitEntry entry;
 
@@ -166,31 +159,13 @@ namespace dxvk {
           m_callback(true);
 
         if (entry.submit.cmdList != nullptr) {
-          if (entry.latency.tracker) {
-            entry.latency.tracker->notifyQueueSubmit(entry.latency.frameId);
-
-            if (!trackedSubmitId && entry.latency.frameId > trackedPresentId)
-              trackedSubmitId = entry.latency.frameId;
-          }
-
           status = entry.submit.cmdList->submit(
-            m_semaphores, m_timelines, trackedSubmitId);
+            m_semaphores, m_timelines);
           entry.timelines = m_timelines;
         } else if (entry.present.presenter != nullptr) {
-          if (entry.latency.tracker)
-            entry.latency.tracker->notifyQueuePresentBegin(entry.latency.frameId);
-
-          status = entry.present.presenter->presentImage(
-            entry.present.frameId, entry.latency.tracker,
-            entry.present.rects.size(), entry.present.rects.data());
-
-          if (entry.latency.tracker) {
-            entry.latency.tracker->notifyQueuePresentEnd(
-              entry.latency.frameId, status);
-
-            trackedPresentId = entry.latency.frameId;
-            trackedSubmitId = 0u;
-          }
+          status = entry.present.presenter->presentImage(entry.present.frameId,
+            entry.present.latencyFrameId, entry.present.rects.size(),
+            entry.present.rects.data());
         }
 
         if (m_callback)
@@ -214,8 +189,9 @@ namespace dxvk {
         } else {
           Logger::err(str::format("DxvkSubmissionQueue: Command submission failed: ", status));
           m_lastError = status;
-          if (entry.latency.tracker)
-            entry.latency.tracker->freeSubmitQueryPool(entry.submit.queryPool);
+          // todo merge
+//          if (entry.latency.tracker)
+//            entry.latency.tracker->freeSubmitQueryPool(entry.submit.queryPool);
 
           if (status != VK_ERROR_DEVICE_LOST)
             m_device->waitForIdle();
@@ -265,9 +241,6 @@ namespace dxvk {
           std::array<VkSemaphore, 2> semaphores = { m_semaphores.graphics, m_semaphores.transfer };
           std::array<uint64_t, 2> timelines = { entry.timelines.graphics, entry.timelines.transfer };
 
-          if (entry.latency.tracker)
-            entry.latency.tracker->notifyGpuExecutionBegin(entry.latency.frameId);
-
           VkSemaphoreWaitInfo waitInfo = { VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO };
           waitInfo.semaphoreCount = semaphores.size();
           waitInfo.pSemaphores = semaphores.data();
@@ -282,11 +255,12 @@ namespace dxvk {
             status = VK_ERROR_DEVICE_LOST;
           }
 
-          if (entry.latency.tracker) {
-            if (status == VK_SUCCESS)
-              entry.latency.tracker->notifyGpuExecutionEnd(entry.latency.frameId, entry.submit.queryPool);
-            else entry.latency.tracker->freeSubmitQueryPool(entry.submit.queryPool);
-          }
+         // todo merge
+//          if (entry.latency.tracker) {
+//            if (status == VK_SUCCESS)
+//              entry.latency.tracker->notifyGpuExecutionEnd(entry.latency.frameId, entry.submit.queryPool);
+//            else entry.latency.tracker->freeSubmitQueryPool(entry.submit.queryPool);
+//          }
         }
 
         if (status == VK_ERROR_DEVICE_LOST && m_checkpoints)
@@ -302,9 +276,12 @@ namespace dxvk {
         // Signal the frame and then immediately destroy the reference.
         // This is necessary since the front-end may want to explicitly
         // destroy the presenter object.
-        if (entry.latency.tracker)
-          entry.latency.tracker->notifyGpuPresentBegin(entry.present.frameId);
-        entry.present.presenter->signalFrame(entry.present.frameId, entry.latency.tracker);
+
+        // todo merge
+//        if (entry.latency.tracker)
+//          entry.latency.tracker->notifyGpuPresentBegin(entry.present.frameId);
+
+        entry.present.presenter->signalFrame(entry.present.frameId);
         entry.present.presenter = nullptr;
       }
 

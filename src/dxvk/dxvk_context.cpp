@@ -114,7 +114,8 @@ namespace dxvk {
 
     m_implicitResolves.cleanup(m_trackingId);
 
-    VkQueryPool* queryPool = m_latencyTracker ? m_latencyTracker->allocSubmitQueryPool() : nullptr;
+    // todo merge
+    VkQueryPool* queryPool = nullptr;// m_latencyTracker ? m_latencyTracker->allocSubmitQueryPool() : nullptr;
     if (queryPool) {
       m_cmd->cmdResetQueryPool(DxvkCmdBuffer::ExecBuffer, *queryPool, 0, 1);
       m_cmd->cmdWriteTimestamp(DxvkCmdBuffer::ExecBuffer,
@@ -149,26 +150,6 @@ namespace dxvk {
   }
 
 
-  void DxvkContext::beginLatencyTracking(
-    const Rc<DxvkLatencyTracker>&     tracker,
-          uint64_t                    frameId) {
-    if (tracker) {
-      tracker->notifyCsRenderBegin(frameId);
-      m_endLatencyTracking = false;
-    }
-
-    m_latencyTracker = tracker;
-    m_latencyFrameId = frameId;
-  }
-
-
-  void DxvkContext::endLatencyTracking(
-    const Rc<DxvkLatencyTracker>&     tracker) {
-    if (tracker && tracker == m_latencyTracker)
-      m_endLatencyTracking = true;
-  }
-
-
   void DxvkContext::flushCommandList(
     const VkDebugUtilsLabelEXT*       reason,
           uint64_t                    submissionId) {
@@ -186,27 +167,8 @@ namespace dxvk {
                        DxvkContextFeature::DescriptorBuffer))
       m_cmd->setDescriptorSyncHandle(m_descriptorWorker.getSyncHandle());
 
-    // Need to call this before submitting so that the last GPU
-    // submission does not happen before the render end signal.
-    if (m_endLatencyTracking && m_latencyTracker)
-      m_latencyTracker->notifyCsRenderEnd(m_latencyFrameId);
-
     auto [cmdList, queryPool] = this->endRecording(reason);
-    m_device->submitCommandList(cmdList,
-      m_latencyTracker, m_latencyFrameId, queryPool, submissionId);
-
-    // Ensure that subsequent submissions do not see the tracker.
-    // It is important to hide certain internal submissions in
-    // case the application is CPU-bound.
-    // The above is not true when using the frame pacer, and in fact
-    // would prevent it from estimating the GPU usage correctly
-    if (m_endLatencyTracking) {
-      if (!dynamic_cast<FramePacer*>(m_latencyTracker.ptr())) {
-        m_latencyTracker = nullptr;
-        m_latencyFrameId = 0u;
-      }
-      m_endLatencyTracking = false;
-    }
+    m_device->submitCommandList(cmdList, queryPool, submissionId);
 
     // If we have a zero buffer, see if we can get rid of it
     freeZeroBuffer();

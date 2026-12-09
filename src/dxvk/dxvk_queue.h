@@ -9,7 +9,6 @@
 #include "../util/thread.h"
 
 #include "dxvk_cmdlist.h"
-#include "dxvk_latency.h"
 #include "dxvk_presenter.h"
 
 namespace dxvk {
@@ -36,21 +35,10 @@ namespace dxvk {
    * a swap chain image on the device.
    */
   struct DxvkPresentInfo {
-    Rc<Presenter>       presenter = nullptr;
-    uint64_t            frameId   = 0u;
+    Rc<Presenter> presenter = nullptr;
+    uint64_t frameId        = 0u;
+    uint64_t latencyFrameId = 0u;
     small_vector<VkRectLayerKHR, 4u> rects;
-  };
-
-
-  /**
-   * \brief Latency info
-   *
-   * Optionally stores a latency tracker
-   * and the associated frame ID.
-   */
-  struct DxvkLatencyInfo {
-    Rc<DxvkLatencyTracker>  tracker;
-    uint64_t                frameId = 0;
   };
 
 
@@ -61,7 +49,6 @@ namespace dxvk {
     uint64_t            timeline = 0u;
     DxvkSubmitInfo      submit;
     DxvkPresentInfo     present;
-    DxvkLatencyInfo     latency;
     DxvkTimelineSemaphoreValues timelines;
   };
 
@@ -109,12 +96,10 @@ namespace dxvk {
      * dedicated submission thread. Use this to take
      * the submission overhead off the calling thread.
      * \param [in] submitInfo Submission parameters
-     * \param [in] latencyInfo Latency tracker info
      * \param [out] status Submission feedback
      */
     void submit(
             DxvkSubmitInfo      submitInfo,
-            DxvkLatencyInfo     latencyInfo,
             uint64_t            submissionId);
     
     /**
@@ -124,13 +109,10 @@ namespace dxvk {
      * and then presents the current swap chain image
      * of the presenter. May stall the calling thread.
      * \param [in] present Present parameters
-     * \param [in] latencyInfo Latency tracker info
      * \param [out] status Submission feedback
      */
     void present(
-            DxvkPresentInfo     presentInfo,
-            DxvkLatencyInfo     latencyInfo,
-            uint64_t            submissionId);
+            DxvkPresentInfo     presentInfo);
     
     /**
      * \brief Synchronizes with one queue submission

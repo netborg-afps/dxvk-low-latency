@@ -20,6 +20,7 @@ namespace dxvk::hud {
     addItem<HudRenderLatencyItem>("renderlatency", -1);
     addItem<HudJitterItem>("jitter", -1);
     addItem<HudLatencyDetailsItem>("latencydetails", -1);
+    addItem<HudLatencyItem>("latency", -1);
     addItem<HudFrameTimeItem>("frametimes", -1, device, &m_renderer);
     addItem<HudSubmissionStatsItem>("submissions", -1, device);
     addItem<HudDrawCallStatsItem>("drawcalls", -1, device);

@@ -10,8 +10,9 @@ namespace dxvk::hud {
 
   void HudRenderLatencyItem::update(Presenter& presenter, dxvk::high_resolution_clock::time_point time) {
 
-    const Rc<DxvkLatencyTracker> tracker = m_tracker;
-    const FramePacer* framePacer = dynamic_cast<FramePacer*>( tracker.ptr() );
+    // todo merge
+//    const Rc<DxvkLatencyTracker> tracker = m_tracker;
+    const FramePacer* framePacer = nullptr; //dynamic_cast<FramePacer*>( tracker.ptr() );
     if (!framePacer)
       return;
 
@@ -57,8 +58,9 @@ namespace dxvk::hud {
 
   void HudJitterItem::update(Presenter& presenter, dxvk::high_resolution_clock::time_point time) {
 
-    const Rc<DxvkLatencyTracker> tracker = m_tracker;
-    FramePacer* framePacer = dynamic_cast<FramePacer*>( tracker.ptr() );
+    // todo merge
+//    const Rc<DxvkLatencyTracker> tracker = m_tracker;
+    FramePacer* framePacer = nullptr;// dynamic_cast<FramePacer*>( tracker.ptr() );
     if (!framePacer)
       return;
 
@@ -125,8 +127,9 @@ namespace dxvk::hud {
 
   void HudLatencyDetailsItem::update(Presenter& presenter, dxvk::high_resolution_clock::time_point time) {
 
-    const Rc<DxvkLatencyTracker> tracker = m_tracker;
-    FramePacer* framePacer = dynamic_cast<FramePacer*>( tracker.ptr() );
+    // todo merge
+//    const Rc<DxvkLatencyTracker> tracker = m_tracker;
+    FramePacer* framePacer = nullptr;// dynamic_cast<FramePacer*>( tracker.ptr() );
     if (!framePacer)
       return;
 

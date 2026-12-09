@@ -1,7 +1,5 @@
 #include "dxvk_device.h"
 #include "dxvk_instance.h"
-#include "dxvk_latency_builtin.h"
-#include "dxvk_latency_reflex.h"
 #include "dxvk_shader_cache.h"
 #include "dxvk_shader_ir.h"
 #include "framepacer/dxvk_framepacer.h"
@@ -580,43 +578,21 @@ namespace dxvk {
   }
 
 
-  Rc<DxvkLatencyTracker> DxvkDevice::createLatencyTracker(
-    const Rc<Presenter>&            presenter,
-    uint64_t                        firstFrameId ) {
-    if (m_options.latencySleep == Tristate::False)
-      return new FramePacer(this, m_options, firstFrameId);
-
-    if (m_options.latencySleep == Tristate::Auto) {
-      if (m_features.nvLowLatency2)
-        return new DxvkReflexLatencyTrackerNv(presenter);
-      else
-        return new FramePacer(this, m_options, firstFrameId);
-    }
-
-    return new DxvkBuiltInLatencyTracker(presenter,
-      m_options.latencyTolerance, m_features.nvLowLatency2);
-  }
-
-
   void DxvkDevice::presentImage(
     const Rc<Presenter>&            presenter,
-    const Rc<DxvkLatencyTracker>&   tracker,
           uint64_t                  frameId,
+          uint64_t                  latencyFrameId,
           uint32_t                  rectCount,
-    const VkRectLayerKHR*           rects,
-          uint64_t                  submissionId) {
+    const VkRectLayerKHR*           rects) {
     DxvkPresentInfo presentInfo = { };
     presentInfo.presenter = presenter;
     presentInfo.frameId = frameId;
+    presentInfo.latencyFrameId = latencyFrameId;
 
     for (uint32_t i = 0u; i < rectCount; i++)
       presentInfo.rects.push_back(rects[i]);
 
-    DxvkLatencyInfo latencyInfo;
-    latencyInfo.tracker = tracker;
-    latencyInfo.frameId = frameId;
-
-    m_submissionQueue.present(presentInfo, latencyInfo, submissionId);
+    m_submissionQueue.present(presentInfo);
     
     std::lock_guard<sync::Spinlock> statLock(m_statLock);
     m_statCounters.addCtr(DxvkStatCounter::QueuePresentCount, 1);
@@ -625,19 +601,13 @@ namespace dxvk {
 
   void DxvkDevice::submitCommandList(
     const Rc<DxvkCommandList>&      commandList,
-    const Rc<DxvkLatencyTracker>&   tracker,
-          uint64_t                  frameId,
           VkQueryPool*              queryPool,
           uint64_t                  submissionId) {
     DxvkSubmitInfo submitInfo = { };
     submitInfo.cmdList = commandList;
     submitInfo.queryPool = queryPool;
 
-    DxvkLatencyInfo latencyInfo;
-    latencyInfo.tracker = tracker;
-    latencyInfo.frameId = frameId;
-
-    m_submissionQueue.submit(submitInfo, latencyInfo, submissionId);
+    m_submissionQueue.submit(submitInfo, submissionId);
 
     std::lock_guard<sync::Spinlock> statLock(m_statLock);
     m_statCounters.merge(commandList->statCounters());

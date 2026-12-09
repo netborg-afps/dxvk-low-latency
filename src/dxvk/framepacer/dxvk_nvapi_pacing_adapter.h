@@ -170,24 +170,23 @@ namespace dxvk {
         using time_point = dxvk::high_resolution_clock::time_point;
 
     public:
-        NvApi_PacingAdapter() {}
+        NvApi_PacingAdapter( FramePacer* pacer ) : m_pacer(pacer) { }
 
         ~NvApi_PacingAdapter() {}
 
         void sleepAndBeginFrame() {
-            // only sleep once before seeing a simulation marker
-            Rc<FramePacer> pacer = m_pacer;
-            if (!pacer)
+            if (!m_pacer->m_reflexEnabled.load(std::memory_order_relaxed))
               return;
 
             if (!m_pendingSleep.load( std::memory_order_acquire )) {
-                uint64_t pacerId = m_mapping.getCurPacerSimulationId();
-                _INFO( "sleeping for pacerId ", pacerId );
-                pacer->sleep(
-                  pacerId + m_drift.load( std::memory_order_acquire ),
-                  m_lastEndSleep.load( std::memory_order_acquire ));
-                m_pendingSleep.store( true, std::memory_order_release );
-                _INFO( "sleeping for pacerId ", pacerId, " finished" );
+              // only sleep once before seeing a simulation marker
+              uint64_t pacerId = m_mapping.getCurPacerSimulationId();
+              _INFO( "sleeping for pacerId ", pacerId );
+              m_pacer->sleep(
+                pacerId + m_drift.load( std::memory_order_acquire ),
+                m_lastEndSleep.load( std::memory_order_acquire ));
+              m_pendingSleep.store( true, std::memory_order_release );
+              _INFO( "sleeping for pacerId ", pacerId, " finished" );
             }
 
             auto t = dxvk::high_resolution_clock::now();
@@ -196,7 +195,7 @@ namespace dxvk {
 
         void setLatencyMarker( uint64_t nvId, VkLatencyMarkerNV marker ) {
 
-            if (Rc<FramePacer> pacer = m_pacer; pacer && !pacer->m_reflexEnabled.load(std::memory_order_acquire))
+            if (!m_pacer->m_reflexEnabled.load(std::memory_order_acquire))
               return;
 
             using namespace std::chrono;
@@ -249,10 +248,7 @@ namespace dxvk {
                     FramePacer::FrameInfo frameInfo = m_mapping.getFrameInfo( nvId );
                     uint64_t& pacerId = frameInfo.externalId;
                     if (pacerId != NvApi_FrameIdMap::INVALID_PACER_ID) {
-                      Rc<FramePacer> pacer = m_pacer;
-                      if (!pacer)
-                        break;
-                      int64_t drift = pacer->registerExternalId( pacerId, frameInfo );
+                      int64_t drift = m_pacer->registerExternalId( pacerId, frameInfo );
                         _INFO( " present resolve: \n",
                                "   pacerId = ", pacerId, "\n",
                                "   drift = ", drift, " \n",
@@ -277,29 +273,16 @@ namespace dxvk {
 
         void setLatencySleepMode( bool lowLatencyEnable, bool lowLatencyBoost, uint32_t minIntervalUs) {
           m_enabled.store( lowLatencyEnable, std::memory_order_release );
-          if (Rc<FramePacer> pacer = m_pacer) {
-            pacer->m_reflexEnabled.store( lowLatencyEnable, std::memory_order_release );
-            // games (UE5!) seem to spam garbage which we need to filter
-            m_fpsLimitFilter.push(minIntervalUs);
-            uint32_t minInterval = m_fpsLimitFilter.getMinInterval();
-            pacer->setFpsLimit(minInterval);
-          }
-        }
-
-        void registerPacer(Rc<FramePacer> pacer) {
-          m_pacer = pacer;
-          bool enabled = m_enabled.load();
-          m_pacer->m_reflexEnabled.store( enabled );
-        }
-
-        void unregisterPacer(Rc<FramePacer> pacer) {
-          if (m_pacer == pacer)
-            m_pacer = nullptr;
+          m_pacer->m_reflexEnabled.store( lowLatencyEnable, std::memory_order_release );
+          // games (UE5!) seem to spam garbage which we need to filter
+          m_fpsLimitFilter.push(minIntervalUs);
+          uint32_t minInterval = m_fpsLimitFilter.getMinInterval();
+          m_pacer->setFpsLimit(minInterval);
         }
 
     private:
 
-        Rc<FramePacer> m_pacer;
+        FramePacer* m_pacer;
 
         std::atomic<bool> m_pendingSleep = { false };
         std::atomic<time_point> m_lastEndSleep = { };

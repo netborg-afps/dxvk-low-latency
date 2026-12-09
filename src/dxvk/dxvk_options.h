@@ -46,17 +46,9 @@ namespace dxvk {
     /// or FIFO_RELAXED (if false) present mode
     Tristate tearFree = Tristate::Auto;
 
-    /// Enables latency sleep
-    /// Defaults to false in this build to activate the FramePacer,
-    /// especially for the case when the game doesn't support Reflex
-    Tristate latencySleep = Tristate::False;
-
-    /// Latency tolerance, in microseconds
-    int32_t latencyTolerance = 0u;
-
     /// Disable VK_NV_low_latency2. This extension
     /// appears to be all sorts of broken on 32-bit.
-    Tristate disableNvLowLatency2 = Tristate::Auto;
+    Tristate enableNvLowLatency2 = Tristate::Auto;
 
     // Hides integrated GPUs if dedicated GPUs are
     // present. May be necessary for some games that

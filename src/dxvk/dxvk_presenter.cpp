@@ -151,12 +151,20 @@ namespace dxvk {
     }
 
     // Apply latency sleep mode if the swapchain supports it
-    if (m_latencySleepModeDirty && m_latencySleepMode) {
-      m_latencySleepModeDirty = false;
-
+    if (m_latencySleepMode
+     && m_latencySleepModeDirty.load()
+     && m_latencySleepModeDirty.exchange(false)) {
       if (m_latencySleepSupported) {
-        m_vkd->vkSetLatencySleepModeNV(m_vkd->device(),
-          m_swapchain, &(*m_latencySleepMode));
+        auto sleepMode = m_latencySleepMode.value();
+
+        if (sleepMode.lowLatencyMode) {
+          std::unique_lock lock(m_timingMutex);
+
+          sleepMode.minimumIntervalUs = std::max(sleepMode.minimumIntervalUs,
+            uint32_t(m_timingMode.frameIntervalNs / 1000u));
+        }
+
+        m_vkd->vkSetLatencySleepModeNV(m_vkd->device(), m_swapchain, &sleepMode);
       }
     }
 
@@ -182,14 +190,15 @@ namespace dxvk {
 
   VkResult Presenter::presentImage(
           uint64_t                frameId,
-    const Rc<DxvkLatencyTracker>& tracker,
+          uint64_t                latencyFrameId,
           uint32_t                rectCount,
     const VkRectLayerKHR*         rects) {
     PresenterSync& currSync = m_semaphores.at(m_frameIndex);
-    Rc<FramePacer> pacer = m_framePacer;
 
-    if (pacer && pacer->getMode() == FramePacerMode::LOW_LATENCY_VRR_PRESENT_TIMING)
-      m_presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    // todo merge
+//    Rc<FramePacer> pacer = m_framePacer;
+//    if (pacer && pacer->getMode() == FramePacerMode::LOW_LATENCY_VRR_PRESENT_TIMING)
+//      m_presentMode = VK_PRESENT_MODE_FIFO_KHR;
 
     VkPresentIdKHR presentId = { VK_STRUCTURE_TYPE_PRESENT_ID_KHR };
     presentId.swapchainCount = 1;
@@ -255,14 +264,15 @@ namespace dxvk {
       }
     }
 
-    if (pacer && pacer->getMode()) {
-      // we don't want to delay the presentation for the low-latency modes
-      // we experimented with this, but it's bad
-      // possibly will be useful though for future custom pacing modes
-      timingInfo.flags = 0;
-      timingInfo.targetTimeDomainPresentStage = m_timingMode.presentStage;
-      timingInfo.targetTime = 0;
-    }
+    // todo merge
+//    if (pacer && pacer->getMode()) {
+//      // we don't want to delay the presentation for the low-latency modes
+//      // we experimented with this, but it's bad
+//      // possibly will be useful though for future custom pacing modes
+//      timingInfo.flags = 0;
+//      timingInfo.targetTimeDomainPresentStage = m_timingMode.presentStage;
+//      timingInfo.targetTime = 0;
+//    }
     VkPresentTimingsInfoEXT timingsInfo = { VK_STRUCTURE_TYPE_PRESENT_TIMINGS_INFO_EXT };
     timingsInfo.swapchainCount = 1u;
     timingsInfo.pTimingInfos = &timingInfo;
@@ -292,10 +302,17 @@ namespace dxvk {
     if (m_hasIncrementalPresent && !m_presentRepaint && m_acquireStatus == VK_SUCCESS && rectCount)
       regionInfo.pNext = const_cast<void*>(std::exchange(info.pNext, &regionInfo));
 
-    if (pacer) pacer->getFramePacerMode()->setPresentMode(m_presentMode);
+    // todo merge
+//    if (pacer) pacer->getFramePacerMode()->setPresentMode(m_presentMode);
+
+    if (latencyFrameId)
+      setLatencyMarker(latencyFrameId, VK_LATENCY_MARKER_PRESENT_START_NV);
 
     VkResult status = m_vkd->vkQueuePresentKHR(
       m_device->queues().graphics.queueHandle, &info);
+
+    if (latencyFrameId)
+      setLatencyMarker(latencyFrameId, VK_LATENCY_MARKER_PRESENT_END_NV);
 
     // Maintain valid state if presentation succeeded, even if we want to
     // recreate the swapchain. Spec says that 'queue' operations, i.e. the
@@ -326,7 +343,6 @@ namespace dxvk {
     // Add frame to waiter queue with current properties
     PresenterFrame frame;
     frame.frameId = frameId;
-    frame.tracker = tracker;
     frame.mode = m_presentMode;
     frame.result = status;
     frame.targetTimeHost = frameTargetTime.presentTimeHost;
@@ -366,9 +382,7 @@ namespace dxvk {
   }
 
 
-  void Presenter::signalFrame(
-          uint64_t                frameId,
-    const Rc<DxvkLatencyTracker>& tracker) {
+  void Presenter::signalFrame(uint64_t frameId) {
     if (m_signal == nullptr || !frameId)
       return;
 
@@ -425,8 +439,11 @@ namespace dxvk {
   }
 
 
-  void Presenter::setLatencySleepModeNv(
+  void Presenter::setLatencySleepMode(
     const VkLatencySleepModeInfoNV& sleepMode) {
+    if (!m_device->features().nvLowLatency2)
+      return;
+
     std::unique_lock lock(m_surfaceMutex);
 
     if (sleepMode.sType != VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV)
@@ -446,21 +463,23 @@ namespace dxvk {
 
     m_dirtySwapchain |= !m_latencySleepMode;
 
-    if (m_latencySleepMode) {
-      m_latencySleepModeDirty |=
-        m_latencySleepMode->lowLatencyMode != sleepMode.lowLatencyMode ||
-        m_latencySleepMode->lowLatencyBoost != sleepMode.lowLatencyBoost ||
-        m_latencySleepMode->minimumIntervalUs != sleepMode.minimumIntervalUs;
-    }
+    if (m_latencySleepMode
+     && (m_latencySleepMode->lowLatencyMode != sleepMode.lowLatencyMode
+      || m_latencySleepMode->lowLatencyBoost != sleepMode.lowLatencyBoost
+      || m_latencySleepMode->minimumIntervalUs != sleepMode.minimumIntervalUs))
+      m_latencySleepModeDirty.store(true);
 
     m_latencySleepMode = sleepMode;
     m_latencySleepMode->pNext = nullptr;
   }
 
 
-  dxvk::high_resolution_clock::time_point Presenter::setLatencyMarkerNv(
+  void Presenter::setLatencyMarker(
           uint64_t                frameId,
           VkLatencyMarkerNV       marker) {
+    if (!m_device->features().nvLowLatency2)
+      return;
+
     std::unique_lock lock(m_surfaceMutex);
 
     if (!m_latencySleepMode) {
@@ -468,13 +487,8 @@ namespace dxvk {
       // low-latency mode, make sure we have a compatible swapchain
       m_latencySleepMode = { VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV };
       m_dirtySwapchain = true;
-
-      return dxvk::high_resolution_clock::now();
+      return;
     }
-
-    // Return a CPU timestamp to correlate timestamps from
-    // latency frame reports with actual CPU timestamps
-    auto t0 = dxvk::high_resolution_clock::now();
 
     if (m_latencySleepSupported) {
       VkSetLatencyMarkerInfoNV info = { VK_STRUCTURE_TYPE_SET_LATENCY_MARKER_INFO_NV };
@@ -483,46 +497,43 @@ namespace dxvk {
 
       m_vkd->vkSetLatencyMarkerNV(m_vkd->device(), m_swapchain, &info);
     }
-
-    auto t1 = dxvk::high_resolution_clock::now();
-    return t0 + (t1 - t0) / 2u;
   }
 
 
-  dxvk::high_resolution_clock::duration Presenter::latencySleepNv() {
+  void Presenter::latencySleep() {
     std::unique_lock lock(m_surfaceMutex);
 
     if (!m_latencySleepSupported)
-      return dxvk::high_resolution_clock::duration(0u);
+      return;
 
-    if (!m_latencySemaphore) {
-      if (createLatencySemaphore() != VK_SUCCESS)
-        return dxvk::high_resolution_clock::duration(0u);
-    }
+    if (!m_latencySemaphore && createLatencySemaphore() != VK_SUCCESS)
+      return;
 
     VkLatencySleepInfoNV info = { VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV };
     info.signalSemaphore = m_latencySemaphore;
-    info.value = ++m_latencySleepCounter;
+    info.value = m_latencySleepCounter + 1u;
 
     m_vkd->vkLatencySleepNV(m_vkd->device(), m_swapchain, &info);
 
     lock.unlock();
-
-    auto t0 = dxvk::high_resolution_clock::now();
 
     VkSemaphoreWaitInfo waitInfo = { VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO };
     waitInfo.semaphoreCount = 1;
     waitInfo.pSemaphores = &info.signalSemaphore;
     waitInfo.pValues = &info.value;
 
+    auto t0 = dxvk::high_resolution_clock::now();
     m_vkd->vkWaitSemaphores(m_vkd->device(), &waitInfo, ~0ull);
-
     auto t1 = dxvk::high_resolution_clock::now();
-    return t1 - t0;
+
+    lock.lock();
+
+    m_latencySleepCounter += 1u;
+    m_latencySleepDurationUs += std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
   }
 
 
-  uint32_t Presenter::getLatencyTimingsNv(
+  uint32_t Presenter::getLatencyTimings(
           uint32_t                timingCount,
           VkLatencyTimingsFrameReportNV* timings) {
     std::unique_lock lock(m_surfaceMutex);
@@ -568,6 +579,8 @@ namespace dxvk {
 
       m_frameRateLimit = frameRate;
       updateTimingMode();
+
+      m_latencySleepModeDirty.store(true, std::memory_order_release);
     }
   }
 
@@ -612,6 +625,23 @@ namespace dxvk {
 
   PresenterTimingFeedback Presenter::queryPresentTiming() {
     return updatePresentTimingFeedback(0u, 0u, nullptr);
+  }
+
+
+  PresenterLatencyInfo Presenter::queryLatencyStats() {
+    if (!m_device->features().nvLowLatency2)
+      return PresenterLatencyInfo();
+
+    VkLatencyTimingsFrameReportNV report = { VK_STRUCTURE_TYPE_LATENCY_TIMINGS_FRAME_REPORT_NV };
+    getLatencyTimings(1, &report);
+
+    std::lock_guard lock(m_surfaceMutex);
+
+    PresenterLatencyInfo result = {};
+    result.frameLatencyUs = report.gpuRenderEndTimeUs - (report.inputSampleTimeUs ? report.inputSampleTimeUs : report.simStartTimeUs);
+    result.sleepCount = m_latencySleepCounter;
+    result.sleepDurationUs = m_latencySleepDurationUs;
+    return result;
   }
 
 
@@ -909,8 +939,9 @@ namespace dxvk {
       return status;
     }
 
-    if (Rc<FramePacer> pacer = m_framePacer)
-      pacer->registerSwapchain(m_swapchain);
+    // todo merge
+//    if (Rc<FramePacer> pacer = m_framePacer)
+//      pacer->registerSwapchain(m_swapchain);
 
     // Import actual swap chain images
     std::vector<VkImage> images;
@@ -1442,8 +1473,9 @@ namespace dxvk {
     // This can happen on some platforms. We can't meaningfully enable timing.
     if (!swapchainTiming.refreshDuration && !swapchainTiming.refreshInterval) {
       m_ptRefreshIntervalUs.store( 0, std::memory_order_relaxed );
-      if (Rc<FramePacer> pacer = m_framePacer)
-        pacer->getFramePacerMode()->setRefreshInterval(0);
+      // todo merge
+//      if (Rc<FramePacer> pacer = m_framePacer)
+//        pacer->getFramePacerMode()->setRefreshInterval(0);
       Logger::warn(str::format("Presenter: Unable to determine display refresh rate"));
       return;
     }
@@ -1454,8 +1486,9 @@ namespace dxvk {
     info.isVariableRefresh = swapchainTiming.refreshInterval == uint64_t(-1);
     info.refreshIntervalNs = swapchainTiming.refreshDuration;
     m_ptRefreshIntervalUs.store( swapchainTiming.refreshDuration/1000, std::memory_order_relaxed );
-    if (Rc<FramePacer> pacer = m_framePacer)
-      pacer->getFramePacerMode()->setRefreshInterval(m_ptRefreshIntervalUs);
+    // todo merge
+//    if (Rc<FramePacer> pacer = m_framePacer)
+//      pacer->getFramePacerMode()->setRefreshInterval(m_ptRefreshIntervalUs);
 
     if (!info.refreshIntervalNs && !info.isVariableRefresh)
       info.refreshIntervalNs = swapchainTiming.refreshInterval;
@@ -1472,8 +1505,9 @@ namespace dxvk {
 
 
   void Presenter::updateTimingMode() {
-    if (Rc<FramePacer> pacer = m_framePacer; pacer && pacer->getMode())
-        return;
+    // todo merge
+//    if (Rc<FramePacer> pacer = m_framePacer; pacer && pacer->getMode())
+//        return;
 
     m_timingMode.relativeTiming = false;
     m_timingMode.absoluteTiming = false;
@@ -2041,8 +2075,9 @@ namespace dxvk {
       m_vkd->vkDestroyFence(m_vkd->device(), sem.fence, nullptr);
     }
 
-    if (Rc<FramePacer> pacer = m_framePacer)
-      pacer->registerSwapchain(VK_NULL_HANDLE);
+    // todo merge
+//    if (Rc<FramePacer> pacer = m_framePacer)
+//      pacer->registerSwapchain(VK_NULL_HANDLE);
 
     // The conditional is here because some third party layers don't properly handle null swapchains
     if (m_swapchain)
@@ -2155,7 +2190,8 @@ namespace dxvk {
       }
 
       lock.unlock();
-      FramePacer* pacer = dynamic_cast<FramePacer*>(frame.tracker.ptr());
+      // todo merge
+      FramePacer* pacer = nullptr;// dynamic_cast<FramePacer*>(frame.tracker.ptr());
 
       // If the frame is timed, wait for the calculated target time. This
       // intentionally does not line up with vblank in fixed refresh rate
@@ -2185,14 +2221,15 @@ namespace dxvk {
           Logger::err(str::format("Presenter: vkWaitForPresentKHR failed: ", vr));
       }
 
-      // If the pacer is active, we record the present timing timestamps
-      // and don't do any delaying in this thread
-      bool devicePresentTiming = m_device->features().extPresentTiming.presentTiming;
-
-      // Signal latency tracker right away to get more accurate
-      // measurements if the frame rate limiter is enabled.
-      if (frame.tracker && (!isFifoMode || !devicePresentTiming))
-        frame.tracker->notifyGpuPresentEnd(frame.frameId);
+      // todo merge
+//      // If the pacer is active, we record the present timing timestamps
+//      // and don't do any delaying in this thread
+//      bool devicePresentTiming = m_device->features().extPresentTiming.presentTiming;
+//
+//      // Signal latency tracker right away to get more accurate
+//      // measurements if the frame rate limiter is enabled.
+//      if (frame.tracker && (!isFifoMode || !devicePresentTiming))
+//        frame.tracker->notifyGpuPresentEnd(frame.frameId);
 
       // Update timing feedback. There is no guarantee when data becomes available,
       // but if timing is disabled then we should base feedback on present_wait.
@@ -2203,8 +2240,6 @@ namespace dxvk {
       // timings so that reported timings are reasonably close to actual vblank.
       if (!waited && (!pacer || pacer->getMode() == FramePacerMode::MAX_FRAME_LATENCY))
         waitUntilFrameTargetTime(frame);
-
-      frame.tracker = nullptr;
 
       // Always signal even on error, since failures here
       // are transparent to the front-end.
@@ -2230,21 +2265,6 @@ namespace dxvk {
       return VK_NOT_READY;
 
     return vr;
-  }
-
-
-  void Presenter::registerLatencyTracker( const Rc<DxvkLatencyTracker>& tracker ) {
-    // the FramePacer class doesn't store a reference to the Presenter
-    // which is not the case with other DxvkLatencyTracker objects, so
-    // only store FramePacer instances here to prevent cyclic dependencies
-    if (FramePacer* pacerPtr = dynamic_cast<FramePacer*>(tracker.ptr())) {
-      std::lock_guard lock(m_surfaceMutex);
-      m_framePacer = pacerPtr;
-      m_framePacer->getFramePacerMode()->setRefreshInterval(m_ptRefreshIntervalUs);
-      m_framePacer->registerSwapchain(m_swapchain);
-    } else {
-      m_framePacer = nullptr;
-    }
   }
 
 }

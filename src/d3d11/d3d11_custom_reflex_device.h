@@ -42,12 +42,6 @@ namespace dxvk {
     HRESULT STDMETHODCALLTYPE GetLatencyInfo(
             D3D_LOW_LATENCY_RESULTS*      pLowLatencyResults);
 
-    void RegisterFramePacer(
-            Rc<FramePacer>                pacer);
-
-    void UnregisterFramePacer(
-            Rc<FramePacer>                pacer);
-
   private:
 
     D3D11DXGIDevice*  m_container;

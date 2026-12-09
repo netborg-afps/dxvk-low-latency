@@ -8,7 +8,6 @@
 #include "dxvk_jitter_stats.h"
 #include "dxvk_calibrated_device_timestamps.h"
 #include "dxvk_calibrated_swapchain_timestamps.h"
-#include "../dxvk_latency.h"
 #include "../../util/util_time.h"
 #include "../../util/sync/sync_ringbuffer_allocator.h"
 
@@ -26,7 +25,7 @@ namespace dxvk {
    * like smoothness and latency.
    */
 
-  class FramePacer : public DxvkLatencyTracker {
+  class FramePacer {
     using microseconds = std::chrono::microseconds;
     using time_point   = high_resolution_clock::time_point;
   public:
@@ -42,7 +41,7 @@ namespace dxvk {
 
     void sleepAndBeginFrame(
             uint64_t                  frameId,
-            double                    maxFrameRate) override {
+            double                    maxFrameRate) {
       if (m_reflexEnabled.load( std::memory_order_acquire ))
         return;
 
@@ -61,7 +60,7 @@ namespace dxvk {
       }
     }
 
-    void notifyCpuPresentEnd( uint64_t frameId ) override {
+    void notifyCpuPresentEnd( uint64_t frameId ) {
       LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
       LatencyMarkers* m_next = m_latencyMarkers.getMarkers(frameId+1);
 
@@ -73,7 +72,7 @@ namespace dxvk {
     }
 
     // the frame has been displayed to the screen
-    void notifyGpuPresentEnd( uint64_t frameId ) override {
+    void notifyGpuPresentEnd( uint64_t frameId ) {
       notifyGpuPresentEnd(frameId, high_resolution_clock::now());
     }
 
@@ -95,12 +94,12 @@ namespace dxvk {
       notifyGpuPresentEnd(frameId, t);
     }
 
-    void notifySubmit( uint64_t frameId ) override {
+    void notifySubmit( uint64_t frameId ) {
       LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
       m->gpuSubmit.push_back(high_resolution_clock::now());
     }
 
-    void notifyPresent( uint64_t frameId ) override {
+    void notifyPresent( uint64_t frameId ) {
       // dx to vk translation is finished
       if (frameId != 0) {
         LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
@@ -113,7 +112,7 @@ namespace dxvk {
       }
     }
 
-    void notifyQueueSubmit( uint64_t frameId ) override {
+    void notifyQueueSubmit( uint64_t frameId ) {
       auto now = high_resolution_clock::now();
       LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
       m->gpuQueueSubmit.push_back(now);
@@ -121,7 +120,7 @@ namespace dxvk {
       m_mode->notifyQueueSubmit(frameId, now);
     }
 
-    void notifyQueuePresentBegin( uint64_t frameId ) override {
+    void notifyQueuePresentBegin( uint64_t frameId ) {
       if (frameId != 0) {
         auto now = high_resolution_clock::now();
         LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
@@ -131,7 +130,7 @@ namespace dxvk {
       }
     }
 
-    void notifyGpuExecutionEnd( uint64_t frameId, VkQueryPool* queryPool ) override {
+    void notifyGpuExecutionEnd( uint64_t frameId, VkQueryPool* queryPool ) {
       LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
 
       if (queryPool == nullptr) {
@@ -162,7 +161,7 @@ namespace dxvk {
       m_queryPools.free(queryPool);
     }
 
-    virtual void notifyGpuPresentBegin( uint64_t frameId ) override {
+    virtual void notifyGpuPresentBegin( uint64_t frameId ) {
       // we get frameId == 0 for repeated presents (SyncInterval)
       if (frameId != 0) {
         LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
@@ -223,10 +222,10 @@ namespace dxvk {
       return cpuId - externalId;
     }
 
-    VkQueryPool* allocSubmitQueryPool() override
+    VkQueryPool* allocSubmitQueryPool()
       { return m_calibratedDeviceTimestamps.isEnabled() ? m_queryPools.alloc() : nullptr; }
 
-    void freeSubmitQueryPool( VkQueryPool* queryPool ) override
+    void freeSubmitQueryPool( VkQueryPool* queryPool )
       { m_queryPools.free( queryPool ); }
 
     FramePacerMode::Mode getMode() const {
@@ -240,24 +239,6 @@ namespace dxvk {
     void setTargetFrameRate( double frameRate ) {
       m_mode->setTargetFrameRate(frameRate);
     }
-
-    bool needsAutoMarkers() override {
-      return true;
-    }
-
-
-    // not implemented methods
-
-
-    void notifyCpuPresentBegin( uint64_t frameId ) override { }
-    void notifyQueuePresentEnd( uint64_t frameId, VkResult status) override { }
-    void notifyGpuExecutionBegin( uint64_t frameId ) override { }
-    void discardTimings() override { }
-    DxvkLatencyStats getStatistics( uint64_t frameId ) override
-      { return DxvkLatencyStats(); }
-
-
-    // non-overriding methods
 
     void registerSwapchain( VkSwapchainKHR swapchain ) {
       m_calibratedSwapchainTimestamps.registerSwapchain( swapchain );

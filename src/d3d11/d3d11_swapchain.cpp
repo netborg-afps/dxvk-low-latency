@@ -2,7 +2,6 @@
 #include "d3d11_device.h"
 #include "d3d11_swapchain.h"
 
-#include "../dxvk/dxvk_latency_builtin.h"
 #include "../dxvk/dxvk_shader_spirv.h"
 #include "../dxvk/framepacer/dxvk_framepacer.h"
 
@@ -84,10 +83,11 @@ namespace dxvk {
     if (this_thread::isInModuleDetachment())
       return;
 
+    m_dxgiDevice->GetReflexDevice()->UnregisterSwapChain(this);
+
     m_presenter->destroyResources();
     
     DestroyFrameLatencyEvent();
-    DestroyLatencyTracker();
   }
 
 
@@ -283,32 +283,21 @@ namespace dxvk {
       hr = E_FAIL;
     }
 
-    if (m_renderLatencyHud)
-      m_renderLatencyHud->updateLatencyTracker(m_latency);
-
-    if (m_jitterHud)
-      m_jitterHud->updateLatencyTracker(m_latency);
-
-    if (m_latencyDetailsHud)
-      m_latencyDetailsHud->updateLatencyTracker(m_latency);
+    // todo merge
+//    if (m_renderLatencyHud)
+//      m_renderLatencyHud->updateLatencyTracker(m_latency);
+//
+//    if (m_jitterHud)
+//      m_jitterHud->updateLatencyTracker(m_latency);
+//
+//    if (m_latencyDetailsHud)
+//      m_latencyDetailsHud->updateLatencyTracker(m_latency);
 
     // Ensure to synchronize and release the frame latency semaphore
     // even if presentation failed with STATUS_OCCLUDED, or otherwise
     // applications using the semaphore may deadlock. This works because
     // we do not increment the frame ID in those situations.
     SyncFrameLatency();
-
-    // Ignore latency stuff if presentation failed
-    DxvkLatencyStats latencyStats = { };
-
-    if (hr == S_OK && m_latency) {
-      latencyStats = m_latency->getStatistics(m_frameId);
-      m_latency->sleepAndBeginFrame(m_frameId + 1, std::abs(m_targetFrameRate));
-    }
-
-    if (m_latencyHud)
-      m_latencyHud->accumulateStats(latencyStats);
-
     return hr;
   }
 
@@ -375,9 +364,10 @@ namespace dxvk {
     if (m_presenter != nullptr)
       m_presenter->setFrameRateLimit(m_targetFrameRate, GetActualFrameLatency());
 
-    FramePacer* framePacer = dynamic_cast<FramePacer*>(m_latency.ptr());
-    if (framePacer != nullptr)
-      framePacer->setTargetFrameRate(FrameRate);
+    // todo merge
+//    FramePacer* framePacer = dynamic_cast<FramePacer*>(m_latency.ptr());
+//    if (framePacer != nullptr)
+//      framePacer->setTargetFrameRate(FrameRate);
   }
 
 
@@ -399,6 +389,51 @@ namespace dxvk {
     }
 
     return S_OK;
+  }
+
+
+  HRESULT D3D11SwapChain::LatencySleep() {
+    m_presenter->latencySleep();
+    return S_OK;
+  }
+
+
+  HRESULT D3D11SwapChain::SetLatencySleepMode(
+    const VkLatencySleepModeInfoNV& pSleepMode) {
+    m_presenter->setLatencySleepMode(pSleepMode);
+    return S_OK;
+  }
+
+
+  HRESULT D3D11SwapChain::SetLatencyMarker(
+          uint64_t                  FrameId,
+          VkLatencyMarkerNV         Marker) {
+    switch (Marker) {
+      case VK_LATENCY_MARKER_PRESENT_START_NV: {
+        // We actually need to defer present markers until
+        // the present happens on the queue thread.
+        m_nextLatencyFrameId.store(FrameId);
+      } break;
+
+      case VK_LATENCY_MARKER_PRESENT_END_NV: {
+        // Reset frame ID in case presentation fails
+        m_nextLatencyFrameId.store(0);
+      } break;
+
+      default: {
+        // Forward all unrelated markers immediately.
+        m_presenter->setLatencyMarker(FrameId, Marker);
+      } break;
+    }
+
+    return S_OK;
+  }
+
+
+  size_t D3D11SwapChain::GetLatencyInfo(
+          uint32_t                  ReportCount,
+          VkLatencyTimingsFrameReportNV* pFrameReports) {
+    return m_presenter->getLatencyTimings(ReportCount, pFrameReports);
   }
 
 
@@ -429,23 +464,17 @@ namespace dxvk {
     auto immediateContext = m_parent->GetContext();
     auto immediateContextLock = immediateContext->LockContext();
 
-    immediateContext->EndFrame(m_latency);
+    immediateContext->EndFrame();
     immediateContext->ExecuteFlush(GpuFlushType::ExplicitFlush,
       nullptr, m_parent->Is11on12Device());
 
     m_presenter->setSyncInterval(SyncInterval);
 
     // Presentation semaphores and WSI swap chain image
-    if (m_latency)
-      m_latency->notifyCpuPresentBegin(m_frameId + 1u);
-
     PresenterSync sync;
     Rc<DxvkImage> backBuffer;
 
     VkResult status = m_presenter->acquireNextImage(sync, backBuffer);
-
-    if (status != VK_SUCCESS && m_latency)
-      m_latency->discardTimings();
 
     if (status < 0)
       return E_FAIL;
@@ -494,6 +523,10 @@ namespace dxvk {
 
     m_frameId += 1;
 
+    // Latch latency frame ID for Reflex markers and replace it
+    // with zero in order to avoid submitting any marker twice.
+    uint64_t latencyFrameId = m_nextLatencyFrameId.exchange(0u);
+
     // Present from CS thread so that we don't
     // have to synchronize with it first.
     DxvkImageViewKey viewInfo = { };
@@ -514,9 +547,9 @@ namespace dxvk {
       cSwapImage      = GetBackBufferView(),
       cSync           = sync,
       cPresenter      = m_presenter,
-      cLatency        = m_latency,
       cColorSpace     = m_colorSpace,
       cFrameId        = m_frameId,
+      cLatencyFrameId = latencyFrameId,
       cDirtyRects     = std::move(dirtyRects),
       cClearColor     = m_clearColor,
       cSrcRect        = srcRect,
@@ -544,28 +577,14 @@ namespace dxvk {
       ctx->synchronizeWsi(cSync);
       ctx->flushCommandList(nullptr, 0u);
 
-      cDevice->presentImage(cPresenter, cLatency, cFrameId,
-        cDirtyRects.size(), cDirtyRects.data(), 0u);
+      cDevice->presentImage(cPresenter, cFrameId, cLatencyFrameId,
+        cDirtyRects.size(), cDirtyRects.data());
     });
 
     if (m_backBuffers.size() > 1u)
       RotateBackBuffers(immediateContext);
 
     immediateContext->FlushCsChunk();
-
-    if (m_latency) {
-      m_latency->notifyCpuPresentEnd(m_frameId);
-
-      if (m_latency->needsAutoMarkers()) {
-        immediateContext->EmitCs([
-          cLatency = m_latency,
-          cFrameId = m_frameId
-        ] (DxvkContext* ctx) {
-          ctx->beginLatencyTracking(cLatency, cFrameId + 1u);
-        });
-      }
-    }
-
     return S_OK;
   }
 
@@ -617,17 +636,20 @@ namespace dxvk {
     m_presenter->setSurfaceExtent({ m_desc.Width, m_desc.Height });
     m_presenter->setFrameRateLimit(m_targetFrameRate, GetActualFrameLatency());
 
-    m_latency = m_device->createLatencyTracker(m_presenter);
-    m_presenter->registerLatencyTracker(m_latency);
+    // todo merge
+//    m_latency = m_device->createLatencyTracker(m_presenter);
+//    m_presenter->registerLatencyTracker(m_latency);
+//
+//    if (m_parent->GetOptions()->useCustomReflex) {
+//      Com<D3D11CustomReflexDevice> reflex = GetCustomReflexDevice();
+//      if (FramePacer* pacer = dynamic_cast<FramePacer*> (m_latency.ptr()))
+//        reflex->RegisterFramePacer(pacer);
+//    } else {
+//      Com<D3D11ReflexDevice> reflex = GetReflexDevice();
+//      reflex->RegisterLatencyTracker(m_latency);
+//    }
 
-    if (m_parent->GetOptions()->useCustomReflex) {
-      Com<D3D11CustomReflexDevice> reflex = GetCustomReflexDevice();
-      if (FramePacer* pacer = dynamic_cast<FramePacer*> (m_latency.ptr()))
-        reflex->RegisterFramePacer(pacer);
-    } else {
-      Com<D3D11ReflexDevice> reflex = GetReflexDevice();
-      reflex->RegisterLatencyTracker(m_latency);
-    }
+    m_dxgiDevice->GetReflexDevice()->RegisterSwapChain(this);
   }
 
 
@@ -704,22 +726,22 @@ namespace dxvk {
   void D3D11SwapChain::CreateBlitter() {
     m_hud = hud::Hud::createHud(m_device);
 
-    if (m_hud) {
+    if (m_hud)
       m_hud->addItem<hud::HudClientApiItem>("api", 1, GetApiName());
 
-      if (m_latency) {
-        m_latencyHud = m_hud->addItem<hud::HudLatencyItem>("latency", 4);
-        FramePacer* framePacer = dynamic_cast<FramePacer*>(m_latency.ptr());
-        if (framePacer) {
-          m_renderLatencyHud = reinterpret_cast<hud::HudRenderLatencyItem*>(
-            m_hud->getItem<hud::HudRenderLatencyItem>().ptr() );
-          m_jitterHud = reinterpret_cast<hud::HudJitterItem*>(
-            m_hud->getItem<hud::HudJitterItem>().ptr() );
-          m_latencyDetailsHud = reinterpret_cast<hud::HudLatencyDetailsItem*>(
-            m_hud->getItem<hud::HudLatencyDetailsItem>().ptr() );
-        }
-      }
-    }
+    // todo merge
+//      if (m_latency) {
+//        m_latencyHud = m_hud->addItem<hud::HudLatencyItem>("latency", 4);
+//        FramePacer* framePacer = dynamic_cast<FramePacer*>(m_latency.ptr());
+//        if (framePacer) {
+//          m_renderLatencyHud = reinterpret_cast<hud::HudRenderLatencyItem*>(
+//            m_hud->getItem<hud::HudRenderLatencyItem>().ptr() );
+//          m_jitterHud = reinterpret_cast<hud::HudJitterItem*>(
+//            m_hud->getItem<hud::HudJitterItem>().ptr() );
+//          m_latencyDetailsHud = reinterpret_cast<hud::HudLatencyDetailsItem*>(
+//            m_hud->getItem<hud::HudLatencyDetailsItem>().ptr() );
+//        }
+//      }
 
     m_blitter = new DxvkSwapchainBlitter(m_device);
   }
@@ -727,26 +749,6 @@ namespace dxvk {
 
   void D3D11SwapChain::DestroyFrameLatencyEvent() {
     CloseHandle(m_frameLatencyEvent);
-  }
-
-
-  void D3D11SwapChain::DestroyLatencyTracker() {
-    // Need to make sure the context stops using
-    // the tracker for submissions
-    m_parent->GetContext()->InjectCs(DxvkCsQueue::Ordered, [
-      cLatency = m_latency
-    ] (DxvkContext* ctx) {
-      ctx->endLatencyTracking(cLatency);
-    });
-
-    if (m_parent->GetOptions()->useCustomReflex) {
-      Com<D3D11CustomReflexDevice> reflex = GetCustomReflexDevice();
-      if (FramePacer* pacer = dynamic_cast<FramePacer*> (m_latency.ptr()))
-        reflex->UnregisterFramePacer(pacer);
-    } else {
-      Com<D3D11ReflexDevice> reflex = GetReflexDevice();
-      reflex->UnregisterLatencyTracker(m_latency);
-    }
   }
 
 
