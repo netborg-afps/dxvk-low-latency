@@ -367,18 +367,25 @@ namespace dxvk {
         extensions.erase(bIter);
     }
 
-    // HACK: Use mesh shader extension support to determine whether we're
-    // running on older (pre-Turing) Nvidia GPUs.
-    m_hasMeshShader = std::find_if(extensions.begin(), extensions.end(),
-      [] (const VkExtensionProperties& ext) {
-        return !std::strcmp(ext.extensionName, VK_EXT_MESH_SHADER_EXTENSION_NAME);
-      }) != extensions.end();
+    for (const auto& ext : extensions) {
+      // HACK: Use mesh shader extension support to determine whether we're
+      // running on older (pre-Turing) Nvidia GPUs.
+      if (!std::strcmp(ext.extensionName, VK_EXT_MESH_SHADER_EXTENSION_NAME))
+        m_hasMeshShader = true;
 
-    // HACK: Use fmask extension to detect pre-RDNA3 hardware.
-    m_hasFmask = std::find_if(extensions.begin(), extensions.end(),
-      [] (const VkExtensionProperties& ext) {
-        return !std::strcmp(ext.extensionName, VK_AMD_SHADER_FRAGMENT_MASK_EXTENSION_NAME);
-      }) != extensions.end();
+      // HACK: Use fmask extension to detect pre-RDNA3 hardware.
+      if (!std::strcmp(ext.extensionName, VK_AMD_SHADER_FRAGMENT_MASK_EXTENSION_NAME))
+        m_hasFmask = true;
+
+      // HACK: Use KHR_compute_shader_derivatives properties to detect Blackwell.
+      if (!std::strcmp(ext.extensionName, VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME)) {
+        VkPhysicalDeviceComputeShaderDerivativesPropertiesKHR derivativeProperties = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_PROPERTIES_KHR };
+        VkPhysicalDeviceProperties2 properties = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &derivativeProperties };
+        vk->vkGetPhysicalDeviceProperties2(adapter, &properties);
+
+        m_hasMeshShaderDerivatives = derivativeProperties.meshAndTaskShaderDerivatives;
+      }
+    }
 
     // Use the supported spec version as a way to indicate extension support.
     // We may ignore certain extensions if the spec version is too old.
@@ -511,8 +518,13 @@ namespace dxvk {
                                || m_properties.vk12.driverID == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA;
 
       // Heap regresses performance on the initial NV driver releases.
-      if (m_properties.vk12.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY)
-        enableDescriptorHeap = m_properties.driverVersion >= Version(595u, 84u, 0u);
+      // There's also a seemingly Blackwell-specific issue that triggers
+      // with heap and Steam's shader pre-caching.
+      // TODO Re-enable on Blackwell once fixed drivers are available.
+      if (m_properties.vk12.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY) {
+        enableDescriptorHeap = m_properties.driverVersion >= Version(595u, 84u, 0u)
+          && !m_hasMeshShaderDerivatives;
+      }
 
       applyTristate(enableDescriptorHeap, instance.options().enableDescriptorHeap);
 

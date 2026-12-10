@@ -6540,7 +6540,7 @@ namespace dxvk {
       // resolve, discard and clear commands can modify render pass ops.
       m_flags.set(DxvkContextFlag::GpRenderPassSecondaryCmd);
 
-      renderingInfo.flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
+      renderingInfo.flags |= VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
 
       m_cmd->beginSecondaryCommandBuffer(inheritance);
     } else {
