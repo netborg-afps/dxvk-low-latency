@@ -58,7 +58,6 @@ namespace dxvk {
       case FramePacerMode::MAX_FRAME_LATENCY:
         Logger::info( "Frame pace: max-frame-latency" );
         m_frameSync.m_waitIsActive = false;
-        m_frameSync.m_signalIsActive = false;
         m_mode = std::make_unique<FramePacerMode>(FramePacerMode::MAX_FRAME_LATENCY, "max-frame-latency", &m_latencyMarkers, &m_frameSync, firstFrameId);
         break;
 

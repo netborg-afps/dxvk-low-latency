@@ -8,7 +8,8 @@
 #include "../thread.h"
 
 //#define PACER_DEBUG
-#ifdef PACER_DEBUG
+//#define PACER_DEBUG_LOG
+#ifdef PACER_DEBUG_LOG
 #define _INFO(...) Logger::info( str::format(__VA_ARGS__) )
 #define _WARN(...) Logger::warn( str::format(__VA_ARGS__) )
 #else

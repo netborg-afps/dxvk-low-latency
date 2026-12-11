@@ -214,6 +214,7 @@ namespace dxvk {
     }
 
     void finishRender( uint64_t frameId ) {
+      finishRenderDebugCheck(frameId);
       if (m_reflexEnabled.load( std::memory_order_acquire )) {
         uint64_t id = m_frameMapping.getFrameId( frameId );
         if (id == 0) {
@@ -229,6 +230,22 @@ namespace dxvk {
       m_latencyAverage.push( LatencyMarkers::diff(m->gpuFinished, m->start) );
       m_mode->finishRender(frameId);
       _INFO( frameId, " finished render " );
+    }
+    
+    void finishRenderDebugCheck( uint64_t frameId ) {
+      #ifdef PACER_DEBUG
+      LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
+      if (m->gpuReady.size() != m->gpuSubmit.size()+1) {
+        Logger::err( str::format( "m->gpuReady.size() != m->gpuSubmit.size()+1 : ",
+          m->gpuReady.size(), ", ", m->gpuSubmit.size() )); 
+        while (true) {}
+      }
+      if (m->gpuSubmit.size() != m->gpuQueueSubmit.size()) {
+        Logger::err( str::format( "m->gpuSubmit.size() != m->gpuQueueSubmit.size() ", 
+          m->gpuSubmit.size(), ", ", m->gpuQueueSubmit.size() )); 
+        while (true) {}
+      }
+      #endif
     }
 
     int64_t registerExternalId( uint64_t externalId, const FrameInfo& frameInfo ) {
