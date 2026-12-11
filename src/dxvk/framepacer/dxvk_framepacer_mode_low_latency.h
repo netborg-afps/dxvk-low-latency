@@ -362,21 +362,24 @@ namespace dxvk {
       m_vrrRefreshInterval = m_ptRefreshIntervalUs.load( std::memory_order_relaxed );
       if (!m_vrrRefreshInterval)
         return 0;
+        
+      int32_t vrrRefreshInterval = m_vrrRefreshInterval 
+        + std::max((int32_t)(0.03 * m_vrrRefreshInterval), m_lowLatencyOffset);
 
       int32_t presentDelay = m_presentationStats.getMedian( frameId );
       uint64_t presentFinishedId = m_latencyMarkers->getTimeline()->frameFinished.load();
       const LatencyMarkers* m = m_latencyMarkers->getConstMarkers(presentFinishedId);
       int32_t lastVBlank = std::chrono::duration_cast<microseconds>( m->end - now ).count();
 
-      int32_t targetVBlank = lastVBlank + (frameId-presentFinishedId) * m_vrrRefreshInterval;
+      int32_t targetVBlank = lastVBlank + (frameId-presentFinishedId) * vrrRefreshInterval;
 
       // set last v-blank if we have more information about the last frame
       if (presentFinishedId == frameId-2 && lastFrameFinishPrediction != time_point{}) {
         int32_t vBlank = std::chrono::duration_cast<microseconds> (
           lastFrameFinishPrediction - now).count() + presentDelay;
-        lastVBlank += m_vrrRefreshInterval;
+        lastVBlank += vrrRefreshInterval;
         lastVBlank = std::max( lastVBlank, vBlank );
-        targetVBlank = lastVBlank + m_vrrRefreshInterval;
+        targetVBlank = lastVBlank + vrrRefreshInterval;
       }
 
       int32_t expectedFrameLatency = props.cpuUntilGpuStart + props.optimizedGpuTime + presentDelay;
