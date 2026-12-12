@@ -237,7 +237,13 @@ namespace dxvk {
 
   HRESULT STDMETHODCALLTYPE D3D11SwapChain::SetFrameLatency(
           UINT                      MaxLatency) {
-    _INFO("D3D11SwapChain::SetFrameLatency ", MaxLatency);
+    if (m_device->getPacer()->getMode()) {
+      _INFO("D3D11SwapChain::SetFrameLatency ", MaxLatency, ", overriding to 1");
+      MaxLatency = 1;
+    } else {
+      _INFO("D3D11SwapChain::SetFrameLatency ", MaxLatency);
+    }
+    
     if (MaxLatency == 0 || MaxLatency > DXGI_MAX_SWAP_CHAIN_BUFFERS)
       return DXGI_ERROR_INVALID_CALL;
 
@@ -720,6 +726,12 @@ namespace dxvk {
 
 
   void D3D11SwapChain::SyncFrameLatency() {
+    if (m_device->getPacer()->getMode()) {
+      if (m_frameLatencyEvent)
+        ReleaseSemaphore(m_frameLatencyEvent, 1, nullptr);
+      return;
+    }
+    
     // Wait for the sync event so that we respect the maximum frame latency
     m_frameLatencySignal->wait(m_frameId - GetActualFrameLatency());
 
