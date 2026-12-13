@@ -260,6 +260,7 @@ namespace dxvk {
           UINT                      PresentFlags,
     const DXGI_PRESENT_PARAMETERS*  pPresentParameters) {
     HRESULT hr = S_OK;
+    _INFO( "D3D11SwapChain::Present" );
 
     if (m_device->getDeviceStatus() != VK_SUCCESS)
       hr = DXGI_ERROR_DEVICE_RESET;

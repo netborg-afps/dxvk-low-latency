@@ -13,7 +13,13 @@ namespace dxvk {
       if (m_waitIsActive) gpuFinished.wait(frameId-m_waitLatency); }
 
     bool waitRenderFinished( uint64_t frameId, DWORD timeout ) {
-      if (m_waitIsActive) return gpuFinished.wait(frameId-m_waitLatency, timeout); return false; }
+      if (m_waitIsActive) {
+        bool res = gpuFinished.wait(frameId-m_waitLatency, timeout);
+        if (!res) _INFO( frameId, " waitRenderFinished failed (timeout ", timeout, " ms)" );
+        return res;
+      }
+      return false; 
+    }
 
     void signalRenderFinished( uint64_t frameId ) {
       gpuFinished.signal(frameId); }

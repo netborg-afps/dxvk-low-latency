@@ -514,6 +514,13 @@ namespace dxvk {
     { R"(\\SkyrimSE\.exe$)", {{
       { "d3d11.cachedDynamicResources",        "a" },
     }} },
+    /* Quake Champions: Serializing the game's    *
+     * pipeline to operate frame by frame fixes   *
+     * input lag.                                 */
+    { R"(\\QuakeChampions\.exe$)", {{
+      { "dxvk.lowLatencyAllowCpuFramesOverlap", "False" },
+      { "dxvk.lowLatencyOffset", "300" },
+    }} },
 
     /**********************************************/
     /* D3D9 GAMES                                 */

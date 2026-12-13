@@ -77,12 +77,16 @@ namespace dxvk {
 
       using std::chrono::duration_cast;
 
-      if (!m_allowCpuFramesOverlap)
-        if (!m_frameSync->cpuFinished.wait( frameId-1, 100 ))
+      if (!m_allowCpuFramesOverlap) {
+        if (!m_frameSync->cpuFinished.wait( frameId-1, 100 )) {
+          _WARN( frameId, " cpuFinished timeout expired" );
           return;
-
-      if (!m_frameSync->gpuStart.wait( frameId-1, 125 ))
+        }
+      }
+      if (!m_frameSync->gpuStart.wait( frameId-1, 125 )) {
+        _WARN( frameId, " gpuStart timeout expired" );
         return;
+      }
 
       time_point now = high_resolution_clock::now();
       const LatencyMarkers* m = m_latencyMarkers->getConstMarkers(frameId-1);

@@ -48,6 +48,8 @@ namespace dxvk {
 
     time_point gpuProgressStart;
     uint64_t presentId;
+    
+    bool isDirty;
 
     int32_t getPresentationLatency() const {
       // due to different clock sources, values sometimes can be negative

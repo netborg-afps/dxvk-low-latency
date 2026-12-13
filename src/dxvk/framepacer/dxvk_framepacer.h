@@ -69,6 +69,7 @@ namespace dxvk {
       auto now = high_resolution_clock::now();
       m->appFinished = now;
       m_next->start = time_point {};
+      m_next->isDirty = false;
       m_next->gpuProgressStart = now;
       m_frameSync.signalAppFinished( frameId );
     }
@@ -224,9 +225,14 @@ namespace dxvk {
       }
       LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
       if (m->start == time_point{}) {
-        _INFO( frameId, " m->start not set, skipping frame analysis \n" );
+        _WARN( frameId, " m->start not set, skipping frame analysis \n" );
         return;
       }
+      if (m->isDirty) {
+        _WARN( frameId, " is dirty, skipping frame analysis \n" );
+        return;
+      }
+      
       m_latencyAverage.push( LatencyMarkers::diff(m->gpuFinished, m->start) );
       m_mode->finishRender(frameId);
       _INFO( frameId, " finished render " );
@@ -248,23 +254,35 @@ namespace dxvk {
       #endif
     }
 
-    int64_t registerExternalId( uint64_t externalId, const FrameInfo& frameInfo ) {
+    std::pair<int64_t, uint64_t> registerExternalId( uint64_t externalId, const FrameInfo& frameInfo ) {
       uint64_t cpuId = m_frameSync.appFinished.value() + 1;
 
       uint64_t id = m_frameMapping.getFrameId(cpuId);
-      if (id && id != externalId) {
+      if (id && id != externalId && id != externalId-1) {
         _WARN("Application reports different external-ids mapped to the same internal id ", cpuId );
-        return std::numeric_limits<int64_t>::max();
+        _WARN("  new: ", externalId, ", previous: ", id );
+        return std::make_pair(std::numeric_limits<int64_t>::max(), 0);
+      }
+      
+      LatencyMarkers* m = m_latencyMarkers.getMarkers(cpuId);
+      
+      if (id == externalId-1) {
+        _WARN("Application skipped a dxgi.present(), but is using present reflex markers ");
+        id = 0;
+        m->isDirty = true;
       }
 
       if (!id) {
         m_frameMapping.registerMapping( cpuId, externalId );
-        LatencyMarkers* m = m_latencyMarkers.getMarkers(cpuId);
         m->start = frameInfo.start_t;
         m->nvApi = frameInfo.nvApi;
       }
 
-      return cpuId - externalId;
+      return std::make_pair(cpuId - externalId, cpuId);
+    }
+    
+    uint64_t getCurAppId() {
+      return m_frameSync.appFinished.value() + 1;
     }
 
     VkQueryPool* allocSubmitQueryPool()
