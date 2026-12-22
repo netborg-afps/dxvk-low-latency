@@ -11,6 +11,8 @@
 
 #include "../dxvk/dxvk_adapter.h"
 #include "../dxvk/dxvk_instance.h"
+#include "../dxvk/framepacer/dxvk_framepacer.h"
+#include "../dxvk/framepacer/dxvk_nvapi_pacing_adapter_nvidia.h"
 
 #include "d3d11_buffer.h"
 #include "d3d11_class_linkage.h"
@@ -3500,11 +3502,15 @@ namespace dxvk {
   : m_container(pContainer), m_device(pDevice) {
     auto dxvkDevice = pDevice->GetDXVKDevice();
     m_reflexEnabled = dxvkDevice->features().nvLowLatency2;
+    m_nvApi_pacingAdapter = new NvApi_PacingAdapter_NVIDIA( 
+      pDevice->GetDXVKDevice()->getPacer(),
+      m_device->GetDXVKDevice()->config()
+    );
   }
 
 
   D3D11ReflexDevice::~D3D11ReflexDevice() {
-
+    delete m_nvApi_pacingAdapter;
   }
 
 
@@ -3544,7 +3550,9 @@ namespace dxvk {
       swapChain = m_swapChain;
     }
 
-    return swapChain->LatencySleep();
+    HRESULT res = swapChain->LatencySleep();
+    m_nvApi_pacingAdapter->registerSleepEnd();
+    return res;
   }
 
 
@@ -3564,7 +3572,8 @@ namespace dxvk {
 
     if (!m_swapChain)
       return S_OK;
-
+    
+    m_nvApi_pacingAdapter->setLatencySleepMode(LowLatencyEnable, LowLatencyEnable, MinIntervalUs);
     return m_swapChain->SetLatencySleepMode(m_sleepMode);
   }
 
@@ -3574,6 +3583,8 @@ namespace dxvk {
           UINT32                        MarkerType) {
     if (!m_reflexEnabled)
       return DXGI_ERROR_INVALID_CALL;
+    
+    m_nvApi_pacingAdapter->setLatencyMarker(FrameId, VkLatencyMarkerNV(MarkerType));
 
     std::lock_guard lock(m_mutex);
 

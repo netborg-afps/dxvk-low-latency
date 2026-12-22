@@ -18,7 +18,7 @@ namespace dxvk::hud {
 
       int32_t latency = framePacer->getLatencyAverage();
       m_latency = str::format(latency / 1000, ".", (latency/100) % 10, " ms");
-      if (framePacer->m_reflexEnabled.load( std::memory_order_relaxed ))
+      if (framePacer->m_reflexMode.load( std::memory_order_relaxed ))
         m_renderLatencyText = "Reflex latency:";
       else
         m_renderLatencyText = "Render latency:";
