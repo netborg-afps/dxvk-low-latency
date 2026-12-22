@@ -83,7 +83,8 @@ namespace dxvk {
     if (this_thread::isInModuleDetachment())
       return;
 
-    m_dxgiDevice->GetReflexDevice()->UnregisterSwapChain(this);
+    if (!m_parent->GetOptions()->useCustomReflex)
+      m_dxgiDevice->GetReflexDevice()->UnregisterSwapChain(this);
 
     m_presenter->destroyResources();
     
@@ -285,14 +286,15 @@ namespace dxvk {
       hr = E_FAIL;
     }
 
-    m_device->getPacer()->notifyAppPresent();
-    m_device->getPacer()->sleepAndBeginFrame();
-
     // Ensure to synchronize and release the frame latency semaphore
     // even if presentation failed with STATUS_OCCLUDED, or otherwise
     // applications using the semaphore may deadlock. This works because
     // we do not increment the frame ID in those situations.
     SyncFrameLatency();
+    
+    if (hr == S_OK)
+      m_device->getPacer()->sleepAndBeginFrame();
+    
     return hr;
   }
 
@@ -530,6 +532,9 @@ namespace dxvk {
     viewInfo.mipCount   = 1u;
     viewInfo.layerIndex = 0u;
     viewInfo.layerCount = 1u;
+    
+    // maintain strict ordering that app present happens before cs present
+    m_device->getPacer()->notifyAppPresent();
 
     immediateContext->EmitCs([
       cDevice         = m_device,
@@ -629,9 +634,8 @@ namespace dxvk {
     m_presenter->setSurfaceExtent({ m_desc.Width, m_desc.Height });
     m_presenter->setFrameRateLimit(m_targetFrameRate, GetActualFrameLatency());
 
-    if (!m_parent->GetOptions()->useCustomReflex) {
+    if (!m_parent->GetOptions()->useCustomReflex)
       m_dxgiDevice->GetReflexDevice()->RegisterSwapChain(this);
-    }
   }
 
 

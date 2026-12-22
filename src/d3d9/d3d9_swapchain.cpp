@@ -191,7 +191,11 @@ namespace dxvk {
     try {
       UpdateWindowedRefreshRate();
       UpdateTargetFrameRate(presentInterval);
-      PresentImage(presentInterval);
+      bool presented = PresentImage(presentInterval);
+      if (presented) {
+        lock = {};
+        m_device->getPacer()->sleepAndBeginFrame();
+      }
       return D3D_OK;
     } catch (const DxvkError& e) {
       Logger::err(e.message());
@@ -871,7 +875,7 @@ namespace dxvk {
   }
 
 
-  void D3D9SwapChainEx::PresentImage(UINT SyncInterval) {
+  bool D3D9SwapChainEx::PresentImage(UINT SyncInterval) {
     m_parent->Flush();
 
     // Retrieve the image and image view to present
@@ -884,6 +888,7 @@ namespace dxvk {
     PresenterSync sync = { };
     Rc<DxvkImage> backBuffer;
 
+    bool presented = false;
     status = m_wctx->presenter->acquireNextImage(sync, backBuffer);
 
     if (status >= 0 && status != VK_NOT_READY) {
@@ -909,6 +914,10 @@ namespace dxvk {
       viewInfo.mipCount   = 1u;
       viewInfo.layerIndex = 0u;
       viewInfo.layerCount = 1u;
+      
+      // maintain strict ordering that app present happens before cs present
+      m_device->getPacer()->notifyAppPresent();
+      presented = true;
 
       m_parent->EmitCs([
         cDevice         = m_device,
@@ -951,9 +960,6 @@ namespace dxvk {
       m_parent->FlushCsChunk();
     }
 
-    m_device->getPacer()->notifyAppPresent();
-    m_device->getPacer()->sleepAndBeginFrame();
-
     SyncFrameLatency();
 
     // Rotate swap chain buffers so that the back
@@ -972,6 +978,8 @@ namespace dxvk {
       m_backBuffers[i]->Swap(m_backBuffers[i - 1].ptr());
 
     m_parent->m_dirty.set(D3D9DeviceDirtyFlag::Framebuffer);
+    
+    return presented;
   }
 
 

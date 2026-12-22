@@ -192,7 +192,7 @@ namespace dxvk {
 
     D3D9VkExtSwapchain m_swapchainExt;
 
-    void PresentImage(UINT PresentInterval);
+    bool PresentImage(UINT PresentInterval);
 
     Rc<Presenter> CreatePresenter(
             HWND                Window,
