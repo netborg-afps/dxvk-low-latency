@@ -30,8 +30,9 @@ namespace dxvk {
     this->reproducibleCommandStream = config.getOption<bool>("d3d11.reproducibleCommandStream", false);
     this->disableDirectImageMapping = config.getOption<bool>("d3d11.disableDirectImageMapping", false);
     this->ignoreExplicitFlush   = config.getOption<bool>("d3d11.ignoreExplicitFlush", false);
-    // todo merge
-    this->useCustomReflex       = true;//config.getOption<Tristate>("dxvk.latencySleep", Tristate::False) == Tristate::False;
+    
+    // Enabled by default on a game-by-game basis in config.cpp
+    this->enableCustomReflex    = config.getOption<bool>("dxvk.enableCustomReflex", false); 
 
     // Clamp LOD bias so that people don't abuse this in unintended ways
     this->samplerLodBias = dxvk::fclamp(this->samplerLodBias, -2.0f, 1.0f);

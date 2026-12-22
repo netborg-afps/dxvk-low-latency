@@ -3873,7 +3873,7 @@ namespace dxvk {
     }
 
     if (riid == __uuidof(ID3DLowLatencyDevice)) {
-      if (m_d3d11Device.GetOptions()->useCustomReflex)
+      if (m_d3d11Device.GetOptions()->enableCustomReflex)
         *ppvObject = ref(&m_d3d11CustomReflex);
       else
         *ppvObject = ref(&m_d3d11Reflex);

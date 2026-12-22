@@ -18,8 +18,12 @@ namespace dxvk::hud {
 
       int32_t latency = framePacer->getLatencyAverage();
       m_latency = str::format(latency / 1000, ".", (latency/100) % 10, " ms");
-      if (framePacer->m_reflexMode.load( std::memory_order_relaxed ))
+      
+      auto reflexMode = framePacer->m_reflexMode.load( std::memory_order_relaxed );
+      if (reflexMode == FramePacer::CUSTOM)
         m_renderLatencyText = "Reflex latency:";
+      else if (reflexMode == FramePacer::NVIDIA)
+        m_renderLatencyText = "Nv Reflex latency:";
       else
         m_renderLatencyText = "Render latency:";
     }
@@ -36,10 +40,12 @@ namespace dxvk::hud {
 
     if (m_latency.empty())
       return position;
+      
+    int xPos = m_renderLatencyText.size() * 13;
 
     position.y += 12;
     renderer.drawText(16, position, 0xff4040ffu, m_renderLatencyText);
-    renderer.drawText(16, { position.x + 195, position.y },
+    renderer.drawText(16, { position.x + xPos, position.y },
       0xffffffffu, m_latency);
 
     position.y += 8;
