@@ -40,7 +40,7 @@ namespace dxvk {
     ~FramePacer();
 
     void sleepAndBeginFrame() {
-      if (m_reflexEnabled.load( std::memory_order_acquire ))
+      if (m_reflexMode.load( std::memory_order_acquire ))
         return;
 
       uint64_t frameId = m_frameSync.appFinished.value() + 1;
@@ -206,8 +206,7 @@ namespace dxvk {
       m_calibratedDeviceTimestamps.calibrate();
 
       gpuExecutionCheckGpuStart(frameId+1, next, t);
-
-      m_latencyAverage.push( LatencyMarkers::diff(m->gpuFinished, m->start) );
+      
       m_latencyMarkers.m_timeline.gpuFinished.store(frameId);
       m_frameSync.signalRenderFinished(frameId);
       finishRender(frameId);
@@ -216,7 +215,7 @@ namespace dxvk {
 
     void finishRender( uint64_t frameId ) {
       finishRenderDebugCheck(frameId);
-      if (m_reflexEnabled.load( std::memory_order_acquire )) {
+      if (m_reflexMode.load( std::memory_order_acquire )) {
         uint64_t id = m_frameMapping.getFrameId( frameId );
         if (id == 0) {
           _WARN( frameId, " frame not tracked correctly, ignoring. Missing marker? " );
@@ -226,6 +225,10 @@ namespace dxvk {
       LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
       if (m->start == time_point{}) {
         _WARN( frameId, " m->start not set, skipping frame analysis \n" );
+        return;
+      }
+      if (m->start > m->gpuFinished) {
+        _WARN( frameId, " m->start > m->gpuFinished, skipping frame analysis (likely game issue with Reflex markers) \n" );
         return;
       }
       if (m->isDirty) {
@@ -329,7 +332,15 @@ namespace dxvk {
     std::atomic< bool > m_enabledJitterTracking = { false };
 
     DxvkDevice* m_device;
-    std::atomic< bool > m_reflexEnabled = { false };
+    
+    enum ReflexMode : uint16_t {
+      OFF = 0,
+      CUSTOM = 1,
+      NVIDIA = 2      
+    };
+    
+    std::atomic< ReflexMode > m_reflexMode = { OFF };
+    
 
   private:
 
@@ -381,7 +392,6 @@ namespace dxvk {
         m_jitterStats.push( e );
       }
 
-      // will be re-enabled for VK_EXT_present_timing, but for now this isn't accurate enough
       if (m_enabledVSyncBufferTracking) {
         if (!m_presentationStats)
           m_presentationStats.store( new LatencyStats(3000) );

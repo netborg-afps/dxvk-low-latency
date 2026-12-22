@@ -40,6 +40,7 @@ namespace dxvk {
   class D3D11Texture2D;
   class D3D11Texture3D;
   class D3D11SwapChain;
+  class NvApi_PacingAdapter_NVIDIA;
   
   /**
    * \brief D3D11 device implementation
@@ -838,6 +839,8 @@ namespace dxvk {
 
     VkLatencySleepModeInfoNV  m_sleepMode = { VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV };
     D3D11SwapChain*           m_swapChain = nullptr;
+    
+    NvApi_PacingAdapter_NVIDIA* m_nvApi_pacingAdapter;
 
   };
 
