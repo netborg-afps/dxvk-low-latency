@@ -106,7 +106,7 @@ namespace dxvk {
     bool ignoreExplicitFlush = false;
 
     /// Select either custom or vendor supplied
-    bool useCustomReflex = true;
+    bool enableCustomReflex = true;
 
     /// Shader dump path
     std::string shaderDumpPath;

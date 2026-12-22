@@ -83,7 +83,7 @@ namespace dxvk {
     if (this_thread::isInModuleDetachment())
       return;
 
-    if (!m_parent->GetOptions()->useCustomReflex)
+    if (!m_parent->GetOptions()->enableCustomReflex)
       m_dxgiDevice->GetReflexDevice()->UnregisterSwapChain(this);
 
     m_presenter->destroyResources();
@@ -634,7 +634,7 @@ namespace dxvk {
     m_presenter->setSurfaceExtent({ m_desc.Width, m_desc.Height });
     m_presenter->setFrameRateLimit(m_targetFrameRate, GetActualFrameLatency());
 
-    if (!m_parent->GetOptions()->useCustomReflex)
+    if (!m_parent->GetOptions()->enableCustomReflex)
       m_dxgiDevice->GetReflexDevice()->RegisterSwapChain(this);
   }
 
