@@ -6,6 +6,7 @@
 #include "dxvk_latency_markers.h"
 #include "dxvk_latency_stats.h"
 #include "dxvk_jitter_stats.h"
+#include "dxvk_gpu_timestamps.h"
 #include "dxvk_calibrated_device_timestamps.h"
 #include "dxvk_calibrated_swapchain_timestamps.h"
 #include "../../util/util_time.h"
@@ -332,6 +333,7 @@ namespace dxvk {
     std::atomic< bool > m_enabledJitterTracking = { false };
 
     DxvkDevice* m_device;
+    GpuTimestamps m_gpuTimestamps;
     
     enum ReflexMode : uint16_t {
       OFF = 0,

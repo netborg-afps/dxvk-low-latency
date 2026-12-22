@@ -15,7 +15,7 @@ namespace dxvk {
 
 
   FramePacer::FramePacer( DxvkDevice* device, const DxvkOptions& options, uint64_t firstFrameId )
-  : m_device(device), m_latencyMarkers(firstFrameId),
+  : m_device(device), m_gpuTimestamps(device), m_latencyMarkers(firstFrameId),
     m_calibratedSwapchainTimestamps(device), m_calibratedDeviceTimestamps(device) {
     // We'll default to LOW_LATENCY, which generally provides the best "input lag"
     // along with time consistency and often appears the smoothest too.
