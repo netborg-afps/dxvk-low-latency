@@ -13,7 +13,7 @@ namespace dxvk {
 
     public:
         NvApi_PacingAdapter_NVIDIA( FramePacer* pacer, const DxvkOptions& options ) 
-        : m_pacer(pacer), m_ignorePresentMarkers(false) { } 
+        : m_pacer(pacer), m_ignorePresentMarkers(options.ignorePresentMarkers) { } 
     
         ~NvApi_PacingAdapter_NVIDIA() {}
     

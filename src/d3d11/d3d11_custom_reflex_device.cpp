@@ -8,7 +8,10 @@ namespace dxvk {
           D3D11DXGIDevice*        pContainer,
           D3D11Device*            pDevice)
   : m_container(pContainer), m_device(pDevice) {
-    m_nvApi_pacingAdapter = new NvApi_PacingAdapter( pDevice->GetDXVKDevice()->getPacer() );
+    m_nvApi_pacingAdapter = new NvApi_PacingAdapter( 
+      pDevice->GetDXVKDevice()->getPacer(),
+      m_device->GetDXVKDevice()->config()
+    );
   }
 
 
