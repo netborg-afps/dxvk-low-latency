@@ -514,13 +514,7 @@ namespace dxvk {
     { R"(\\SkyrimSE\.exe$)", {{
       { "d3d11.cachedDynamicResources",        "a" },
     }} },
-    /* Quake Champions: Serializing the game's    *
-     * pipeline to operate frame by frame fixes   *
-     * input lag.                                 */
-    { R"(\\QuakeChampions\.exe$)", {{
-      { "dxvk.lowLatencyAllowCpuFramesOverlap", "False" },
-      { "dxvk.lowLatencyOffset", "300" },
-    }} },
+
 
     /**********************************************/
     /* D3D9 GAMES                                 */
@@ -1427,6 +1421,96 @@ namespace dxvk {
   const static ProfileList g_hashedProfiles = {
     /* Nothing to see here */
   };
+  
+  
+  const static ProfileList g_lowLatencyProfiles = {
+  /**********************************************
+   * keep this separate to be robust            
+   * to upstream changes. g_lowLatencyProfiles is
+   * merged with g_profiles above, so options may
+   * be active from both at the same time.
+   **********************************************/
+   
+   // todo list: those aren't tested yet
+   // Deep Rock Galactic, Active Matter, World of Warcraft,
+   // Ready or Not, Squad
+   
+    /* Aimbeast */
+    { R"(\\Aimbeast-Win64-Shipping\.exe$)", {{
+      { "dxvk.enableCustomReflex", "True" },
+    }} },
+    /* Counter Strike 2 */
+    { R"(\\cs2\.exe$)", {{
+      { "dxvk.enableCustomReflex", "True" },
+    }} },
+    /* Deadlock */
+    { R"(\\deadlock\.exe$)", {{
+      { "dxvk.enableCustomReflex", "True" },
+    }} },
+    /* Diabotical */
+    { R"(\\diabotical\.exe$)", {{
+      { "d3d11.cachedDynamicResources", "c" },
+    }} },
+    /* Dying Light 2: Render thread on frame N-1 waits for
+     * frame-start N, which is a pattern we won't support.
+     * Note that DL2 doesn't do this in dx12, which
+     * is recommended for this game when using Reflex. */
+    { R"(\\DyingLightGame_x64_rwdi\.exe$)", {{
+      { "dxvk.enableCustomReflex", "False" },
+    }} },
+    /* Enlisted */
+    { R"(\\enlisted\.exe$)", {{
+      { "dxvk.enableCustomReflex", "True" },
+    }} },
+    /* God of War: Render thread on frame N-1 waits for
+     * frame-start N, which is a pattern we won't support. */
+    { R"(\\GoW\.exe$)", {{
+      { "dxvk.enableCustomReflex", "False" },
+    }} },
+    /* Kovaak's */
+    { R"(\\FPSAimTrainer-Win64-Shipping\.exe$)", {{
+      { "dxvk.enableCustomReflex", "True" },
+    }} },
+    /* Ghostrunner 1 Note: This games has Reflex in menu, 
+     * but it doesn't use it. It's not functional. */
+    /* Ghostrunner 2 */
+    { R"(\\Ghostrunner2-Win64-Shipping\.exe$)", {{
+      { "dxvk.enableCustomReflex", "True" },
+    }} },    
+    /* Metal: Hellsinger: Has some issues in its Reflex integration:
+    * Present markers don't surround the present, also the present
+    * waits for the next frame to start (LatencySleep returns) */
+    { R"(\\Metal\.exe$)", {{
+      { "dxvk.enableCustomReflex", "False" },
+      { "dxvk.ignorePresentMarkers", "True" },
+    }} },
+    /* NARAKA BLADEPOINT: Doesn't send present markers */
+    { R"(\\NarakaBladepoint\.exe$)", {{
+      { "dxvk.enableCustomReflex", "True" },
+      { "dxvk.ignorePresentMarkers", "True" },
+    }} },
+    /* Overwatch */
+    { R"(\\Overwatch\.exe$)", {{
+      { "dxvk.enableCustomReflex", "True" },
+    }} },
+    /* Quake Champions: Serializing the game's    
+    * pipeline to operate frame by frame fixes   
+    * input lag.                                 */
+    { R"(\\QuakeChampions\.exe$)", {{
+      { "dxvk.enableCustomReflex", "True" },
+      { "dxvk.lowLatencyAllowCpuFramesOverlap", "False" },
+      { "dxvk.lowLatencyOffset", "200" },
+    }} },
+    /* Superball: Doesn't send present markers */
+    { R"(\\SUPERBALL\.exe$)", {{
+      { "dxvk.enableCustomReflex", "True" },
+      { "dxvk.ignorePresentMarkers", "True" },
+    }} },
+    /* War Thunder */
+    { R"(\\aces\.exe$)", {{
+      { "dxvk.enableCustomReflex", "True" },
+    }} },
+  };
 
 
   const Config* findProfile(const ProfileList& profiles, const std::string& appName) {
@@ -1724,6 +1808,8 @@ namespace dxvk {
 
   Config Config::getAppConfig(const std::string& appName) {
     const Config* config = nullptr;
+    const Config* lowLatencyConfig = findProfile(g_lowLatencyProfiles, appName);
+    Config result;
 
     if (env::getEnvVar("SteamDeck") == "1")
       config = findProfile(g_deckProfiles, appName);
@@ -1733,18 +1819,21 @@ namespace dxvk {
 
     if (!config)
       config = findHashedProfile(g_hashedProfiles, appName);
+    
+    if (lowLatencyConfig)
+      result.merge( *lowLatencyConfig );
+    if (config)
+      result.merge( *config );
 
-    if (config) {
+    if (config || lowLatencyConfig) {
       // Inform the user that we loaded a default config
       Logger::info(str::format("Found built-in config:"));
 
-      for (auto& pair : config->m_options)
+      for (auto& pair : result.m_options)
         Logger::info(str::format("  ", pair.first, " = ", pair.second));
-
-      return *config;
     }
 
-    return Config();
+    return result;
   }
 
 
