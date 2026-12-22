@@ -12,7 +12,8 @@ namespace dxvk {
         using time_point = dxvk::high_resolution_clock::time_point;
 
     public:
-        NvApi_PacingAdapter( FramePacer* pacer ) : m_pacer(pacer) { }
+        NvApi_PacingAdapter( FramePacer* pacer, const DxvkOptions& options ) 
+        : m_pacer(pacer), m_ignorePresentMarkers(options.ignorePresentMarkers) { }
 
         ~NvApi_PacingAdapter() {}
     
@@ -82,37 +83,28 @@ namespace dxvk {
                 case VK_LATENCY_MARKER_RENDERSUBMIT_END_NV:
                     _INFO( "VK_LATENCY_MARKER_RENDERSUBMIT_END_NV ", nvId );
                     m_mapping.updateTimestamp<&NvApi_FrameIdMap::PacerFrame::renderSubmitEnd>( nvId );
+                    // Unity games have trouble to use present markers
+                    if (m_ignorePresentMarkers)
+                      mapToInternalPacerFrame( nvId );
                     break;
 
-                case VK_LATENCY_MARKER_PRESENT_START_NV: {
+                case VK_LATENCY_MARKER_PRESENT_START_NV:
                     _INFO( "VK_LATENCY_MARKER_PRESENT_START_NV ", nvId );
                     m_mapping.updateTimestamp<&NvApi_FrameIdMap::PacerFrame::presentStart>( nvId );
-                    FramePacer::FrameInfo frameInfo = m_mapping.getFrameInfo( nvId );
-                    uint64_t& pacerId = frameInfo.externalId;
-                    if (pacerId != NvApi_FrameIdMap::INVALID_PACER_ID) {
-                      auto [drift, internalPacerId] = m_pacer->registerExternalId( pacerId, frameInfo );
-                      m_lastInternalPacerId = internalPacerId;
-                      _INFO( " present resolve: \n",
-                             "   pacerId = ", pacerId, "\n",
-                             "   drift = ", drift, " \n",
-                             "   projected cpuId = ", pacerId + drift
-                      );
-                      if (drift != std::numeric_limits<int64_t>::max())
-                          m_drift.store( drift, std::memory_order_release );
-                    }
+                    if (!m_ignorePresentMarkers)
+                      mapToInternalPacerFrame( nvId );
                     break;
-                }
 
                 case VK_LATENCY_MARKER_PRESENT_END_NV: {
                     _INFO( "VK_LATENCY_MARKER_PRESENT_END_NV ", nvId );
                     m_mapping.updateTimestamp<&NvApi_FrameIdMap::PacerFrame::presentEnd>( nvId );
-                    
+
                     // Adjust the drift if we find out the application didn't actually call dxgi.present
                     // which happens in Quake Champions when using teleporters or when respawning.
                     // Note we aren't processing the nvId here because this game doesn't correctly track ids.
                     // Simulation start and present start marker ids seem to be correct during gameplay.
                     uint64_t internalPacerId = m_pacer->getCurAppId();
-                    if (m_lastInternalPacerId && internalPacerId != m_lastInternalPacerId+1)
+                    if (!m_ignorePresentMarkers && m_lastInternalPacerId && internalPacerId != m_lastInternalPacerId+1)
                         --m_drift;
                     break;
                 }
@@ -137,6 +129,22 @@ namespace dxvk {
 
     private:
 
+        void mapToInternalPacerFrame( uint64_t nvId ) {
+            FramePacer::FrameInfo frameInfo = m_mapping.getFrameInfo( nvId );
+            uint64_t& pacerId = frameInfo.externalId;
+            if (pacerId != NvApi_FrameIdMap::INVALID_PACER_ID) {
+                auto [drift, internalPacerId] = m_pacer->registerExternalId( pacerId, frameInfo );
+                m_lastInternalPacerId = internalPacerId;
+                _INFO( " present resolve: \n",
+                       "   pacerId = ", pacerId, "\n",
+                       "   drift = ", drift, " \n",
+                       "   projected cpuId = ", pacerId + drift
+                );
+                if (drift != std::numeric_limits<int64_t>::max())
+                    m_drift.store( drift, std::memory_order_release );
+            }
+        }
+    
         FramePacer* m_pacer;
 
         std::atomic<bool> m_pendingSleep = { false };
@@ -149,6 +157,7 @@ namespace dxvk {
         NvApi_FpsLimitFilter m_fpsLimitFilter;
 
         std::atomic< bool > m_enabled = { false };
+        const bool m_ignorePresentMarkers;
 
     };
 
