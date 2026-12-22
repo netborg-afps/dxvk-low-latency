@@ -3,6 +3,7 @@
 #include "dxvk_shader_cache.h"
 #include "dxvk_shader_ir.h"
 #include "framepacer/dxvk_framepacer.h"
+#include "framepacer/dxvk_gpu_timestamps.h"
 
 namespace dxvk {
   
@@ -615,11 +616,10 @@ namespace dxvk {
 
   void DxvkDevice::submitCommandList(
     const Rc<DxvkCommandList>&      commandList,
-          VkQueryPool*              queryPool,
           uint64_t                  submissionId) {
     DxvkSubmitInfo submitInfo = { };
     submitInfo.cmdList = commandList;
-    submitInfo.queryPool = queryPool;
+    submitInfo.queryPools = getPacer()->m_gpuTimestamps.allocQueryPools();
 
     m_submissionQueue.submit(submitInfo, submissionId);
 

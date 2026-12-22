@@ -160,7 +160,7 @@ namespace dxvk {
         if (entry.submit.cmdList != nullptr) {
           m_device->getPacer()->notifyQueueSubmit();
           status = entry.submit.cmdList->submit(
-            m_semaphores, m_timelines);
+            m_semaphores, m_timelines, entry.submit.queryPools);
           entry.timelines = m_timelines;
         } else if (entry.present.presenter != nullptr) {
           m_device->getPacer()->notifyQueuePresent();
@@ -191,7 +191,8 @@ namespace dxvk {
           Logger::err(str::format("DxvkSubmissionQueue: Command submission failed: ", status));
           m_lastError = status;
 
-          m_device->getPacer()->freeSubmitQueryPool(entry.submit.queryPool);
+          m_device->getPacer()->m_gpuTimestamps.m_queryPoolsTopOfPipe.free(entry.submit.queryPools.topOfPipe);
+          m_device->getPacer()->m_gpuTimestamps.m_queryPoolsBottomOfPipe.free(entry.submit.queryPools.bottomOfPipe);
 
           if (status != VK_ERROR_DEVICE_LOST)
             m_device->waitForIdle();
@@ -238,6 +239,8 @@ namespace dxvk {
         VkResult status = m_lastError.load();
 
         if (status != VK_ERROR_DEVICE_LOST) {
+          m_device->getPacer()->notifyGpuExecutionStart( entry.submit.queryPools.topOfPipe );
+        
           std::array<VkSemaphore, 2> semaphores = { m_semaphores.graphics, m_semaphores.transfer };
           std::array<uint64_t, 2> timelines = { entry.timelines.graphics, entry.timelines.transfer };
 
@@ -255,10 +258,13 @@ namespace dxvk {
             status = VK_ERROR_DEVICE_LOST;
           }
 
-          VkQueryPool* queryPool = status == VK_SUCCESS ? entry.submit.queryPool : nullptr;
-          m_device->getPacer()->notifyGpuExecutionEnd( queryPool );
-          if (status != VK_SUCCESS)
-            m_device->getPacer()->freeSubmitQueryPool(entry.submit.queryPool);
+          if (status == VK_SUCCESS)
+            m_device->getPacer()->notifyGpuExecutionEnd( entry.submit.queryPools.bottomOfPipe );
+
+          if (status != VK_SUCCESS) {
+            m_device->getPacer()->notifyGpuExecutionEnd( nullptr );
+            m_device->getPacer()->m_gpuTimestamps.m_queryPoolsBottomOfPipe.free(entry.submit.queryPools.bottomOfPipe);
+          }
         }
 
         if (status == VK_ERROR_DEVICE_LOST && m_checkpoints)

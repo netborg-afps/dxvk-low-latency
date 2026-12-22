@@ -247,7 +247,8 @@ namespace dxvk {
   
   VkResult DxvkCommandList::submit(
     const DxvkTimelineSemaphores&       semaphores,
-          DxvkTimelineSemaphoreValues&  timelines) {
+          DxvkTimelineSemaphoreValues&  timelines,
+          PacerQueryPools&              queryPools) {
     // Wait for pending descriptor copies to finish
     m_descriptorSync.synchronize();
 
@@ -322,6 +323,12 @@ namespace dxvk {
         m_commandSubmission.waitSemaphore(m_wsiSemaphores.acquire,
           0, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT);
       }
+      
+      if (isFirst && queryPools.topOfPipe) {
+        m_device->vkd()->vkResetQueryPool(m_device->handle(), 
+          queryPools.topOfPipe->pool, 0, 1);
+        m_commandSubmission.executeCommandBuffer(queryPools.topOfPipe->buffer);
+      }
 
       // Submit initialization commands, if any
       for (auto cmdBuffer : InitCmdBuffers) {
@@ -349,6 +356,9 @@ namespace dxvk {
 
       m_commandSubmission.signalSemaphore(semaphores.graphics,
         ++timelines.graphics, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT);
+        
+      if (isLast && queryPools.bottomOfPipe)
+        m_commandSubmission.executeCommandBuffer(queryPools.bottomOfPipe->buffer);
 
       // Finally, submit all graphics commands of the current submission
       if ((status = m_commandSubmission.submit(m_device, graphics.queueHandle)))
