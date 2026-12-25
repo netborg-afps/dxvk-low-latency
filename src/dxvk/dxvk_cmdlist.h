@@ -22,6 +22,7 @@
 namespace dxvk {
 
   class DxvkCheckpointBuffer;
+  struct PacerQueryPools;
 
   /**
    * \brief Immediate descriptor write
@@ -256,7 +257,8 @@ namespace dxvk {
      */
     VkResult submit(
       const DxvkTimelineSemaphores&       semaphores,
-            DxvkTimelineSemaphoreValues&  timelines);
+            DxvkTimelineSemaphoreValues&  timelines,
+            PacerQueryPools&              queryPools);
     
     /**
      * \brief Stat counters

@@ -7,7 +7,6 @@
 
 #include "dxvk_device.h"
 #include "dxvk_context.h"
-#include "framepacer/dxvk_framepacer.h"
 
 namespace dxvk {
   
@@ -110,21 +109,12 @@ namespace dxvk {
   }
   
   
-  std::pair<Rc<DxvkCommandList>, VkQueryPool*> DxvkContext::endRecording(
+  Rc<DxvkCommandList> DxvkContext::endRecording(
     const VkDebugUtilsLabelEXT*       reason) {
     this->endCurrentCommands();
     this->relocateQueuedResources();
 
     m_implicitResolves.cleanup(m_trackingId);
-
-    VkQueryPool* queryPool = m_device->getPacer()->allocSubmitQueryPool();
-    if (queryPool) {
-      m_cmd->cmdResetQueryPool(DxvkCmdBuffer::ExecBuffer, *queryPool, 0, 1);
-      m_cmd->cmdWriteTimestamp(DxvkCmdBuffer::ExecBuffer,
-        VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-        *queryPool, 0
-      );
-    }
 
     if (unlikely(m_features.test(DxvkContextFeature::DebugUtils))) {
       // Make sure to emit the submission reason always at the very end
@@ -133,7 +123,7 @@ namespace dxvk {
     }
 
     m_cmd->finalize();
-    return std::make_pair(std::exchange(m_cmd, nullptr), queryPool);
+    return std::exchange(m_cmd, nullptr);
   }
 
 
@@ -164,8 +154,7 @@ namespace dxvk {
                        DxvkContextFeature::DescriptorBuffer))
       m_cmd->setDescriptorSyncHandle(m_descriptorWorker.getSyncHandle());
 
-    auto [cmdList, queryPool] = this->endRecording(reason);
-    m_device->submitCommandList(cmdList, queryPool, submissionId);
+    m_device->submitCommandList(this->endRecording(reason), submissionId);
 
     // If we have a zero buffer, see if we can get rid of it
     freeZeroBuffer();
@@ -2078,12 +2067,12 @@ namespace dxvk {
         m_state.om.renderPassOps.colorOps[colorIndex].loadOp = colorOp.loadOp;
         m_state.om.renderPassOps.colorOps[colorIndex].clearValue = clearValue.color;
       }
-
+      
       if ((clearAspects | discardAspects) & VK_IMAGE_ASPECT_DEPTH_BIT) {
         m_state.om.renderPassOps.depthOps.loadOpD = depthOp.loadOpD;
         m_state.om.renderPassOps.depthOps.clearValue.depth = clearValue.depthStencil.depth;
       }
-
+      
       if ((clearAspects | discardAspects) & VK_IMAGE_ASPECT_STENCIL_BIT) {
         m_state.om.renderPassOps.depthOps.loadOpS = depthOp.loadOpS;
         m_state.om.renderPassOps.depthOps.clearValue.stencil = clearValue.depthStencil.stencil;

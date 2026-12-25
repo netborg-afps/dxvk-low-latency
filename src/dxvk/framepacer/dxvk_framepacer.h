@@ -6,6 +6,7 @@
 #include "dxvk_latency_markers.h"
 #include "dxvk_latency_stats.h"
 #include "dxvk_jitter_stats.h"
+#include "dxvk_gpu_timestamps.h"
 #include "dxvk_calibrated_device_timestamps.h"
 #include "dxvk_calibrated_swapchain_timestamps.h"
 #include "../../util/util_time.h"
@@ -69,6 +70,7 @@ namespace dxvk {
       auto now = high_resolution_clock::now();
       m->appFinished = now;
       m_next->start = time_point {};
+      m_next->gpuStart_.clear();
       m_next->isDirty = false;
       m_next->gpuProgressStart = now;
       m_frameSync.signalAppFinished( frameId );
@@ -145,8 +147,6 @@ namespace dxvk {
       auto now = high_resolution_clock::now();
       LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
       m->gpuQueueSubmit.push_back(now);
-      queueSubmitCheckGpuStart(frameId, m, now);
-      m_mode->notifyQueueSubmit(frameId, now);
     }
 
     void notifyQueuePresent() {
@@ -159,37 +159,63 @@ namespace dxvk {
       queueSubmitCheckGpuStart(frameId, m, now);
       m_frameSync.queueFinished.signal(frameId);
     }
-
-    void notifyGpuExecutionEnd( VkQueryPool* queryPool ) {
+    
+    void notifyGpuExecutionStart( PacerQueryPool* topOfPipeQueryPool ) {
       uint64_t frameId = m_frameSync.gpuFinished.value() + 1;
       LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
 
-      if (queryPool == nullptr) {
+      if (topOfPipeQueryPool == nullptr) {
+        auto now = high_resolution_clock::now();
+        m->gpuStart_.push_back(now);
+        m_mode->notifyQueueSubmit(frameId, now);
+        queueSubmitCheckGpuStart(frameId, m, now);
+        return;
+      }
+      
+      uint64_t timestamp;
+      VkResult res = getSubmitQueryPoolResult( &topOfPipeQueryPool->pool, &timestamp );
+      if (unlikely(res != VK_SUCCESS)) {
+        auto now = high_resolution_clock::now();
+        m->gpuStart_.push_back(now);
+        m_mode->notifyQueueSubmit(frameId, now);
+        queueSubmitCheckGpuStart(frameId, m, now);
+        m_gpuTimestamps.m_queryPoolsTopOfPipe.free(topOfPipeQueryPool);
+        return;
+      }
+      
+      auto t = m_calibratedDeviceTimestamps.getHostTimestamp(timestamp);
+      m->gpuStart_.push_back(t);
+      m_mode->notifyQueueSubmit(frameId, t);
+      queueSubmitCheckGpuStart(frameId, m, t);
+      m_gpuTimestamps.m_queryPoolsTopOfPipe.free(topOfPipeQueryPool);
+    }
+
+    void notifyGpuExecutionEnd( PacerQueryPool* bottomOfPipeQueryPool ) {
+      uint64_t frameId = m_frameSync.gpuFinished.value() + 1;
+      LatencyMarkers* m = m_latencyMarkers.getMarkers(frameId);
+
+      if (bottomOfPipeQueryPool == nullptr) {
         auto now = high_resolution_clock::now();
         m->gpuReady.push_back(now);
         m_mode->notifyGpuReady(frameId, now);
         return;
       }
-
+      
       uint64_t timestamp;
-      VkResult res = getSubmitQueryPoolResult( queryPool, &timestamp );
+      VkResult res = getSubmitQueryPoolResult( &bottomOfPipeQueryPool->pool, &timestamp );
 
       if (unlikely(res != VK_SUCCESS)) {
         auto now = high_resolution_clock::now();
         m->gpuReady.push_back(now);
         m_mode->notifyGpuReady(frameId, now);
-        m_queryPools.free(queryPool);
+        m_gpuTimestamps.m_queryPoolsBottomOfPipe.free(bottomOfPipeQueryPool);
         return;
       }
 
       auto t = m_calibratedDeviceTimestamps.getHostTimestamp(timestamp);
-      if (unlikely(t == high_resolution_clock::time_point{}))
-        t = high_resolution_clock::now();
-
       m->gpuReady.push_back(t);
       m_mode->notifyGpuReady(frameId, t);
-
-      m_queryPools.free(queryPool);
+      m_gpuTimestamps.m_queryPoolsBottomOfPipe.free(bottomOfPipeQueryPool);
     }
 
     void notifyGpuPresentBegin() {
@@ -287,12 +313,32 @@ namespace dxvk {
     uint64_t getCurAppId() {
       return m_frameSync.appFinished.value() + 1;
     }
+    
+    PacerQueryPools allocQueryPools() {
+      if (!m_calibratedDeviceTimestamps.isEnabled())
+        return PacerQueryPools{};
+      
+      switch (m_mode->m_mode) {
+        case FramePacerMode::MAX_FRAME_LATENCY:
+        case FramePacerMode::MIN_LATENCY: {
+          // reading top of pipe timestamps in realtime isn't free as those
+          // sometimes become available only about 150 us after the submit
+          // has been scheduled. So don't read them when we don't make
+          // use of them. 
+          PacerQueryPools res;
+          res.topOfPipe = nullptr;
+          res.bottomOfPipe = m_gpuTimestamps.m_queryPoolsBottomOfPipe.alloc();
+          return res;
+        }
 
-    VkQueryPool* allocSubmitQueryPool()
-      { return m_calibratedDeviceTimestamps.isEnabled() ? m_queryPools.alloc() : nullptr; }
-
-    void freeSubmitQueryPool( VkQueryPool* queryPool )
-      { m_queryPools.free( queryPool ); }
+        default: {
+          PacerQueryPools res;
+          res.topOfPipe = m_gpuTimestamps.allocQueryPoolTopOfPipe();
+          res.bottomOfPipe = m_gpuTimestamps.m_queryPoolsBottomOfPipe.alloc();
+          return res;
+        }
+      }
+    }
 
     FramePacerMode::Mode getMode() const {
       return m_mode->m_mode;
@@ -332,6 +378,7 @@ namespace dxvk {
     std::atomic< bool > m_enabledJitterTracking = { false };
 
     DxvkDevice* m_device;
+    GpuTimestamps m_gpuTimestamps;
     
     enum ReflexMode : uint16_t {
       OFF = 0,
@@ -350,6 +397,7 @@ namespace dxvk {
       m_frameSync.signalGpuStart(frameId);
     }
 
+    // todo: initially we called this on queueSubmit, can be renamed etc.
     void queueSubmitCheckGpuStart( uint64_t frameId, LatencyMarkers* m, const time_point& t ) {
       auto& gpuStart = m_gpuStarts[ frameId % m_gpuStarts.size() ];
       uint16_t val = gpuStart.fetch_or(queueSubmitBit);
@@ -433,7 +481,6 @@ namespace dxvk {
 
     CalibratedSwapchainTimestamps m_calibratedSwapchainTimestamps;
     CalibratedDeviceTimestamps m_calibratedDeviceTimestamps;
-    sync::RingbufferAllocator<VkQueryPool, 256> m_queryPools;
 
   };
 

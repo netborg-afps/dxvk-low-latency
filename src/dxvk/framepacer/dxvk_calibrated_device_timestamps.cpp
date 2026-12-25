@@ -106,7 +106,7 @@ namespace dxvk {
   CalibratedDeviceTimestamps::time_point CalibratedDeviceTimestamps::getHostTimestamp( uint64_t deviceTimestamp ) const {
 
     if (unlikely(m_calibration.deviceTimestamp == 0))
-      return time_point{};
+      return high_resolution_clock::now();
 
     int64_t deltaDeviceTicks = deviceTimestamp - m_calibration.deviceTimestamp;
     if (m_timestampValidBits != 64)

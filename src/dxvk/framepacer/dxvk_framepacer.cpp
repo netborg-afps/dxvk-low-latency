@@ -15,7 +15,7 @@ namespace dxvk {
 
 
   FramePacer::FramePacer( DxvkDevice* device, const DxvkOptions& options, uint64_t firstFrameId )
-  : m_device(device), m_latencyMarkers(firstFrameId),
+  : m_device(device), m_gpuTimestamps(device), m_latencyMarkers(firstFrameId),
     m_calibratedSwapchainTimestamps(device), m_calibratedDeviceTimestamps(device) {
     // We'll default to LOW_LATENCY, which generally provides the best "input lag"
     // along with time consistency and often appears the smoothest too.
@@ -117,34 +117,12 @@ namespace dxvk {
     m_frameSync.signalGpuStart       ( firstFrameId-1 );
     m_frameSync.signalRenderFinished ( firstFrameId-1 );
     m_frameSync.signalFrameFinished  ( firstFrameId-1 );
-
-    if (m_calibratedDeviceTimestamps.isEnabled()) {
-      VkQueryPoolCreateInfo queryPoolInfo = {};
-      queryPoolInfo.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
-      queryPoolInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
-      queryPoolInfo.queryCount = 1;
-
-      VkQueryPool* queryPools = m_queryPools.getDataUnsafe();
-      for (int i=0; i<256; ++i) {
-        VkResult res = device->vkd()->vkCreateQueryPool(device->handle(), &queryPoolInfo, nullptr, &queryPools[i]);
-
-        if (res != VK_SUCCESS)
-          throw DxvkError("FramePacer: Failed to create submit query pool");
-      }
-    }
   }
 
 
   FramePacer::~FramePacer() {
     delete m_presentationStats.load();
     delete m_gpuBufferStats.load();
-
-    if (m_calibratedDeviceTimestamps.isEnabled()) {
-      for (int i=0; i<256; ++i) {
-        // calling queryPool.alloc() ensures it's not in use
-        m_device->vkd()->vkDestroyQueryPool(m_device->handle(), *m_queryPools.alloc(), nullptr);
-      }
-    }
   }
 
 
