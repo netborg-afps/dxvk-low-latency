@@ -313,6 +313,32 @@ namespace dxvk {
     uint64_t getCurAppId() {
       return m_frameSync.appFinished.value() + 1;
     }
+    
+    PacerQueryPools allocQueryPools() {
+      if (!m_calibratedDeviceTimestamps.isEnabled())
+        return PacerQueryPools{};
+      
+      switch (m_mode->m_mode) {
+        case FramePacerMode::MAX_FRAME_LATENCY:
+        case FramePacerMode::MIN_LATENCY: {
+          // reading top of pipe timestamps in realtime isn't free as those
+          // sometimes become available only about 150 us after the submit
+          // has been scheduled. So don't read them when we don't make
+          // use of them. 
+          PacerQueryPools res;
+          res.topOfPipe = nullptr;
+          res.bottomOfPipe = m_gpuTimestamps.m_queryPoolsBottomOfPipe.alloc();
+          return res;
+        }
+
+        default: {
+          PacerQueryPools res;
+          res.topOfPipe = m_gpuTimestamps.allocQueryPoolTopOfPipe();
+          res.bottomOfPipe = m_gpuTimestamps.m_queryPoolsBottomOfPipe.alloc();
+          return res;
+        }
+      }
+    }
 
     FramePacerMode::Mode getMode() const {
       return m_mode->m_mode;

@@ -619,7 +619,7 @@ namespace dxvk {
           uint64_t                  submissionId) {
     DxvkSubmitInfo submitInfo = { };
     submitInfo.cmdList = commandList;
-    submitInfo.queryPools = getPacer()->m_gpuTimestamps.allocQueryPools();
+    submitInfo.queryPools = getPacer()->allocQueryPools();
 
     m_submissionQueue.submit(submitInfo, submissionId);
 

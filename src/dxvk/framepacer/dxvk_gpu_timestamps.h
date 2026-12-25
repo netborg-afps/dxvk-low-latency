@@ -26,15 +26,8 @@ namespace dxvk {
         ~GpuTimestamps() 
           { if (m_enabled) destroyVulkanObjects(); }
         
-        PacerQueryPools allocQueryPools() {
-          if (!m_enabled)
-            return PacerQueryPools{};
-            
-          PacerQueryPools res;
-          res.topOfPipe = allocQueryPoolTopOfPipe();
-          res.bottomOfPipe = m_queryPoolsBottomOfPipe.alloc();
-          return res;
-        }
+        // this resets the query pool too, which has to be done for top of pipe
+        PacerQueryPool* allocQueryPoolTopOfPipe();
 
         // holding the elements in a lockfree ringbuffer lets us
         // check if we truely cycle through the pools in order
@@ -46,7 +39,6 @@ namespace dxvk {
 
         void initVulkanObjects();
         void destroyVulkanObjects();
-        PacerQueryPool* allocQueryPoolTopOfPipe();
 
         DxvkDevice* m_device;
         const bool m_enabled;
