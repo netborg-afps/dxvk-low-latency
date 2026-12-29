@@ -16,6 +16,7 @@ namespace dxvk {
     struct PacerQueryPools {
         PacerQueryPool* topOfPipe    = nullptr;
         PacerQueryPool* bottomOfPipe = nullptr;
+        uint64_t        topOfPipeWaitValue = 0;
     };
 
     class GpuTimestamps {

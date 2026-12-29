@@ -239,7 +239,23 @@ namespace dxvk {
         VkResult status = m_lastError.load();
 
         if (status != VK_ERROR_DEVICE_LOST) {
-          m_device->getPacer()->notifyGpuExecutionStart( entry.submit.queryPools.topOfPipe );
+        
+          status = VK_SUCCESS;
+          if (entry.submit.queryPools.topOfPipe) {
+            VkSemaphoreWaitInfo waitInfo = { VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO };
+            waitInfo.semaphoreCount = 1;
+            waitInfo.pSemaphores = &m_semaphores.graphics;
+            waitInfo.pValues = &entry.submit.queryPools.topOfPipeWaitValue;
+            status = vk->vkWaitSemaphores(vk->device(), &waitInfo, submissionTimeout);
+          }
+          
+          if (status == VK_SUCCESS)
+            m_device->getPacer()->notifyGpuExecutionStart( entry.submit.queryPools.topOfPipe );
+          
+          if (status != VK_SUCCESS) {
+            m_device->getPacer()->notifyGpuExecutionStart( nullptr );
+            m_device->getPacer()->m_gpuTimestamps.m_queryPoolsTopOfPipe.free(entry.submit.queryPools.topOfPipe);
+          }
         
           std::array<VkSemaphore, 2> semaphores = { m_semaphores.graphics, m_semaphores.transfer };
           std::array<uint64_t, 2> timelines = { entry.timelines.graphics, entry.timelines.transfer };

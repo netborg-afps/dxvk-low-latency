@@ -146,12 +146,25 @@ namespace dxvk {
      *    buffers or semaphores.
      */
     bool isEmpty() const;
+    
+    void nextSubmit();
 
   private:
 
     small_vector<VkSemaphoreSubmitInfo, 4>      m_semaphoreWaits;
     small_vector<VkSemaphoreSubmitInfo, 4>      m_semaphoreSignals;
     small_vector<VkCommandBufferSubmitInfo, 4>  m_commandBuffers;
+    
+    struct Offsets {
+      int waits = 0;
+      int signals = 0;
+      int commandBuffers = 0;
+      bool isZero() {
+        return !waits && !signals && !commandBuffers;
+      }
+    };
+    
+    Offsets m_offsets;
 
   };
 
