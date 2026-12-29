@@ -61,7 +61,7 @@ namespace dxvk {
       m_allowCpuFramesOverlap(options.lowLatencyAllowCpuFramesOverlap),
       m_gpuProgress(storage),
       m_presentationStats(5000) {
-      Logger::info( str::format("  lowLatencyOffset: ", m_lowLatencyOffset) );
+      Logger::info( str::format("  lowLatencyOffset: ", m_lowLatencyOffset-100) );
       Logger::info( str::format("  lowLatencyAllowCpuFramesOverlap: ", m_allowCpuFramesOverlap) );
 
       if (refreshRate > 0) {
@@ -167,6 +167,16 @@ namespace dxvk {
         m_propsFinished.store( frameId );
         return;
       }
+      
+      if (m->gpuStart_.size()+1 != m->gpuReady.size()) {
+        _WARN( "m->gpuStart_.size()+1 != m->gpuReady.size()" );
+        return;
+      }
+      
+      if (m->gpuQueueSubmit.size() != m->gpuStart_.size()) {
+        _WARN( "m->gpuQueueSubmit.size() != m->gpuStart_.size()" );
+        return;
+      }
 
       // estimates the optimal overlap for cpu/gpu work by optimizing gpu scheduling first
       // such that the gpu doesn't go into idle for this frame, and then aligning cpu submits
@@ -178,8 +188,9 @@ namespace dxvk {
       gpuRun.push_back(optimizedGpuTime);
 
       for (int i=0; i<numLoop; ++i) {
-        time_point _gpuRun = std::max( m->gpuReady[i], m->gpuQueueSubmit[i] );
-        int32_t duration = duration_cast<microseconds>( m->gpuReady[i+1] - _gpuRun ).count();
+        time_point start = std::max( m->gpuReady[i], m->gpuStart_[i] );
+        time_point end = m->gpuReady[i+1];
+        int32_t duration = LatencyMarkers::diff( end, start );
         optimizedGpuTime += duration;
         gpuRun.push_back(optimizedGpuTime);
       }
@@ -367,8 +378,7 @@ namespace dxvk {
       if (!m_vrrRefreshInterval)
         return 0;
         
-      int32_t vrrRefreshInterval = m_vrrRefreshInterval 
-        + std::max((int32_t)(0.03 * m_vrrRefreshInterval), m_lowLatencyOffset);
+      int32_t vrrRefreshInterval = 1.03 * m_vrrRefreshInterval;
 
       int32_t presentDelay = m_presentationStats.getMedian( frameId );
       uint64_t presentFinishedId = m_latencyMarkers->getTimeline()->frameFinished.load();

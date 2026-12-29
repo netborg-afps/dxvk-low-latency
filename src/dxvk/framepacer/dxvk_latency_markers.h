@@ -43,6 +43,7 @@ namespace dxvk {
     NvApiMarkers nvApi;
 
     std::vector<time_point> gpuReady;
+    std::vector<time_point> gpuStart_;
     std::vector<time_point> gpuSubmit;
     std::vector<time_point> gpuQueueSubmit;
 

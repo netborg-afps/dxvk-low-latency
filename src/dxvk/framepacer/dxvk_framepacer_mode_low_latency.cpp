@@ -8,7 +8,7 @@ namespace dxvk {
 
     offset = std::max( -1000, offset );
     offset = std::min(  1000, offset );
-    return offset;
+    return offset + 100;
   }
 
 }

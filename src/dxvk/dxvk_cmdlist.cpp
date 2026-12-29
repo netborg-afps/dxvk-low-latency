@@ -61,28 +61,79 @@ namespace dxvk {
           DxvkDevice*           device,
           VkQueue               queue) {
     auto vk = device->vkd();
-
-    VkSubmitInfo2 submitInfo = { VK_STRUCTURE_TYPE_SUBMIT_INFO_2 };
-
-    if (!m_semaphoreWaits.empty()) {
-      submitInfo.waitSemaphoreInfoCount = m_semaphoreWaits.size();
-      submitInfo.pWaitSemaphoreInfos = m_semaphoreWaits.data();
+    
+    if (m_offsets.isZero()) {
+      VkSubmitInfo2 submitInfo = { VK_STRUCTURE_TYPE_SUBMIT_INFO_2 };
+  
+      if (!m_semaphoreWaits.empty()) {
+        submitInfo.waitSemaphoreInfoCount = m_semaphoreWaits.size();
+        submitInfo.pWaitSemaphoreInfos = m_semaphoreWaits.data();
+      }
+  
+      if (!m_commandBuffers.empty()) {
+        submitInfo.commandBufferInfoCount = m_commandBuffers.size();
+        submitInfo.pCommandBufferInfos = m_commandBuffers.data();
+      }
+  
+      if (!m_semaphoreSignals.empty()) {
+        submitInfo.signalSemaphoreInfoCount = m_semaphoreSignals.size();
+        submitInfo.pSignalSemaphoreInfos = m_semaphoreSignals.data();
+      }
+  
+      VkResult vr = VK_SUCCESS;
+  
+      if (!this->isEmpty())
+        vr = vk->vkQueueSubmit2(queue, 1, &submitInfo, VK_NULL_HANDLE);
+  
+      this->reset();
+      return vr;
+    }
+    
+    // the following path is taken only if we injected a top-of-pipe timestamp
+    
+    VkSubmitInfo2 submitInfos[2] {};
+    for (int i=0; i<2; ++i) 
+      submitInfos[i] = { VK_STRUCTURE_TYPE_SUBMIT_INFO_2 };
+  
+    // first submit
+    
+    if (m_offsets.waits != 0) {
+      submitInfos[0].waitSemaphoreInfoCount = m_offsets.waits;
+      submitInfos[0].pWaitSemaphoreInfos = m_semaphoreWaits.data();
     }
 
-    if (!m_commandBuffers.empty()) {
-      submitInfo.commandBufferInfoCount = m_commandBuffers.size();
-      submitInfo.pCommandBufferInfos = m_commandBuffers.data();
+    if (m_offsets.commandBuffers != 0) {
+      submitInfos[0].commandBufferInfoCount = m_offsets.commandBuffers;
+      submitInfos[0].pCommandBufferInfos = m_commandBuffers.data();
     }
 
-    if (!m_semaphoreSignals.empty()) {
-      submitInfo.signalSemaphoreInfoCount = m_semaphoreSignals.size();
-      submitInfo.pSignalSemaphoreInfos = m_semaphoreSignals.data();
+    if (m_offsets.signals != 0) {
+      submitInfos[0].signalSemaphoreInfoCount = m_offsets.signals;
+      submitInfos[0].pSignalSemaphoreInfos = m_semaphoreSignals.data();
+    }
+    
+    // second submit
+    
+    uint32_t numWaits          = m_semaphoreWaits.size()   - m_offsets.waits;
+    uint32_t numSignals        = m_semaphoreSignals.size() - m_offsets.signals;
+    uint32_t numCommandBuffers = m_commandBuffers.size()   - m_offsets.commandBuffers;
+    
+    if (numWaits != 0) {
+      submitInfos[1].waitSemaphoreInfoCount = numWaits;
+      submitInfos[1].pWaitSemaphoreInfos = m_semaphoreWaits.data() + m_offsets.waits;
     }
 
-    VkResult vr = VK_SUCCESS;
+    if (numCommandBuffers != 0) {
+      submitInfos[1].commandBufferInfoCount = numCommandBuffers;
+      submitInfos[1].pCommandBufferInfos = m_commandBuffers.data() + m_offsets.commandBuffers;
+    }
 
-    if (!this->isEmpty())
-      vr = vk->vkQueueSubmit2(queue, 1, &submitInfo, VK_NULL_HANDLE);
+    if (numSignals != 0) {
+      submitInfos[1].signalSemaphoreInfoCount = numSignals;
+      submitInfos[1].pSignalSemaphoreInfos = m_semaphoreSignals.data() + m_offsets.signals;
+    }
+  
+    VkResult vr = vk->vkQueueSubmit2(queue, 2, submitInfos, VK_NULL_HANDLE);
 
     this->reset();
     return vr;
@@ -93,6 +144,7 @@ namespace dxvk {
     m_semaphoreWaits.clear();
     m_semaphoreSignals.clear();
     m_commandBuffers.clear();
+    m_offsets = Offsets{};
   }
 
 
@@ -100,6 +152,13 @@ namespace dxvk {
     return m_semaphoreWaits.empty()
         && m_semaphoreSignals.empty()
         && m_commandBuffers.empty();
+  }
+  
+  
+  void DxvkCommandSubmission::nextSubmit() {
+    m_offsets.waits = m_semaphoreWaits.size();
+    m_offsets.signals = m_semaphoreSignals.size();
+    m_offsets.commandBuffers = m_commandBuffers.size();
   }
 
 
@@ -247,7 +306,8 @@ namespace dxvk {
   
   VkResult DxvkCommandList::submit(
     const DxvkTimelineSemaphores&       semaphores,
-          DxvkTimelineSemaphoreValues&  timelines) {
+          DxvkTimelineSemaphoreValues&  timelines,
+          PacerQueryPools&              queryPools) {
     // Wait for pending descriptor copies to finish
     m_descriptorSync.synchronize();
 
@@ -322,6 +382,14 @@ namespace dxvk {
         m_commandSubmission.waitSemaphore(m_wsiSemaphores.acquire,
           0, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT);
       }
+      
+      if (isFirst && queryPools.topOfPipe) {
+        m_commandSubmission.executeCommandBuffer(queryPools.topOfPipe->buffer);
+        m_commandSubmission.signalSemaphore(semaphores.graphics,
+          ++timelines.graphics, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT);
+        m_commandSubmission.nextSubmit();
+        queryPools.topOfPipeWaitValue = timelines.graphics;
+      }
 
       // Submit initialization commands, if any
       for (auto cmdBuffer : InitCmdBuffers) {
@@ -349,6 +417,9 @@ namespace dxvk {
 
       m_commandSubmission.signalSemaphore(semaphores.graphics,
         ++timelines.graphics, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT);
+        
+      if (isLast && queryPools.bottomOfPipe)
+        m_commandSubmission.executeCommandBuffer(queryPools.bottomOfPipe->buffer);
 
       // Finally, submit all graphics commands of the current submission
       if ((status = m_commandSubmission.submit(m_device, graphics.queueHandle)))

@@ -665,12 +665,10 @@ namespace dxvk {
      * Submits the given command list to the device using
      * the given set of optional synchronization primitives.
      * \param [in] commandList The command list to submit
-     * \param [in] queryPool Query pool to read device timestamp
      * \param [in] submissionId Submission timeline
      */
     void submitCommandList(
       const Rc<DxvkCommandList>&      commandList,
-            VkQueryPool*              queryPool,
             uint64_t                  submissionId);
 
     /**

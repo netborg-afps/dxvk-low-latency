@@ -10,6 +10,7 @@
 
 #include "dxvk_cmdlist.h"
 #include "dxvk_presenter.h"
+#include "framepacer/dxvk_gpu_timestamps.h"
 
 namespace dxvk {
   
@@ -24,7 +25,7 @@ namespace dxvk {
    */
   struct DxvkSubmitInfo {
     Rc<DxvkCommandList> cmdList;
-    VkQueryPool*        queryPool;
+    PacerQueryPools     queryPools;
   };
   
   
