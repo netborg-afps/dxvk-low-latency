@@ -321,10 +321,9 @@ namespace dxvk {
       switch (m_mode->m_mode) {
         case FramePacerMode::MAX_FRAME_LATENCY:
         case FramePacerMode::MIN_LATENCY: {
-          // reading top of pipe timestamps in realtime isn't free as those
-          // sometimes become available only about 150 us after the submit
-          // has been scheduled. So don't read them when we don't make
-          // use of them. 
+          // reading top of pipe timestamps in realtime isn't free although 
+          // we optimized this quite a bit. A slight CPU-usage increase is still
+          // present in the dxvk-queue thread.
           PacerQueryPools res;
           res.topOfPipe = nullptr;
           res.bottomOfPipe = m_gpuTimestamps.m_queryPoolsBottomOfPipe.alloc();
@@ -333,7 +332,7 @@ namespace dxvk {
 
         default: {
           PacerQueryPools res;
-          res.topOfPipe = m_gpuTimestamps.allocQueryPoolTopOfPipe();
+          res.topOfPipe = m_gpuTimestamps.m_queryPoolsTopOfPipe.alloc();
           res.bottomOfPipe = m_gpuTimestamps.m_queryPoolsBottomOfPipe.alloc();
           return res;
         }

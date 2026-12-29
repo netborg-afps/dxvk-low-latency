@@ -12,17 +12,6 @@ namespace dxvk {
   }  
 
 
-  PacerQueryPool* GpuTimestamps::allocQueryPoolTopOfPipe() {
-
-    auto vk_procs = m_device->vkd();
-    PacerQueryPool* res = m_queryPoolsTopOfPipe.alloc();
-    // top of pipe seemingly cannot be reset reliably inside command buffer
-    vk_procs->vkResetQueryPool( m_device->handle(), res->pool, 0, 1);
-    return res;
-
-  }
-
-
   void GpuTimestamps::initVulkanObjects() {
     
     auto vk_procs = m_device->vkd();
@@ -87,18 +76,15 @@ namespace dxvk {
             device, &allocInfo, &queryPools[i].buffer);
 
         if (res != VK_SUCCESS) {
-            Logger::err("FramePacer: Failed to create submit query pool");
+            Logger::err("FramePacer: Failed to allocate command buffer");
             exit(-1);
         }
 
         vk_procs->vkBeginCommandBuffer(queryPools[i].buffer, &beginInfo);
-        // we couldn't bake the reset in like that for the beginning timestamp
-        // because we would get validation error messages that we tried to access a pool
-        // that wasn't reset. wondering though why this is working for the other one
-//                vk_procs->vkCmdResetQueryPool(queryPools[i].buffer, queryPools[i].pool, 0, 1);
+        vk_procs->vkCmdResetQueryPool(queryPools[i].buffer, queryPools[i].pool, 0, 1);
         vk_procs->vkCmdWriteTimestamp2(queryPools[i].buffer,
-        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
-        queryPools[i].pool, 0);
+            VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
+            queryPools[i].pool, 0);
         vk_procs->vkEndCommandBuffer(queryPools[i].buffer);
     }
 
@@ -111,15 +97,15 @@ namespace dxvk {
             device, &allocInfo, &queryPools[i].buffer);
 
         if (res != VK_SUCCESS) {
-            Logger::err("FramePacer: Failed to create submit query pool");
+            Logger::err("FramePacer: Failed to allocate command buffer");
             exit(-1);
         }
 
         vk_procs->vkBeginCommandBuffer(queryPools[i].buffer, &beginInfo);
         vk_procs->vkCmdResetQueryPool(queryPools[i].buffer, queryPools[i].pool, 0, 1);
         vk_procs->vkCmdWriteTimestamp2(queryPools[i].buffer,
-        VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
-        queryPools[i].pool, 0);
+            VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
+            queryPools[i].pool, 0);
         vk_procs->vkEndCommandBuffer(queryPools[i].buffer);
     }
   }

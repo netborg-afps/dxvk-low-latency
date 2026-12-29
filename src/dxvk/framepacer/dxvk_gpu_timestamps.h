@@ -26,9 +26,6 @@ namespace dxvk {
         
         ~GpuTimestamps() 
           { if (m_enabled) destroyVulkanObjects(); }
-        
-        // this resets the query pool too, which has to be done for top of pipe
-        PacerQueryPool* allocQueryPoolTopOfPipe();
 
         // holding the elements in a lockfree ringbuffer lets us
         // check if we truely cycle through the pools in order
