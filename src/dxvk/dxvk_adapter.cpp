@@ -299,7 +299,8 @@ namespace dxvk {
 
     DxvkDeviceQueueSet deviceQueues = { };
     deviceQueues.graphics = getDeviceQueue(vkd, caps, queueMapping.graphics);
-    deviceQueues.transfer = getDeviceQueue(vkd, caps, queueMapping.transfer);
+//    deviceQueues.transfer = getDeviceQueue(vkd, caps, queueMapping.transfer);
+    deviceQueues.transfer = deviceQueues.graphics;
     deviceQueues.sparse   = getDeviceQueue(vkd, caps, queueMapping.sparse);
 
     return new DxvkDevice(m_instance, this, vkd, caps, deviceQueues, DxvkQueueCallback());
@@ -333,7 +334,8 @@ namespace dxvk {
 
     DxvkDeviceQueueSet deviceQueues = { };
     deviceQueues.graphics = getDeviceQueue(vkd, importCaps, queueMapping.graphics);
-    deviceQueues.transfer = getDeviceQueue(vkd, importCaps, queueMapping.transfer);
+//    deviceQueues.transfer = getDeviceQueue(vkd, importCaps, queueMapping.transfer);
+    deviceQueues.transfer = deviceQueues.graphics;
     deviceQueues.sparse   = getDeviceQueue(vkd, importCaps, queueMapping.sparse);
 
     return new DxvkDevice(m_instance, this, vkd, importCaps, deviceQueues, args.queueCallback);

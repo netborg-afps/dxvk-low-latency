@@ -446,6 +446,8 @@ namespace dxvk {
           return status;
       }
     }
+    
+//    Logger::info( str::format( "t ", timelines.transfer, ", g ", timelines.graphics ));
 
     return VK_SUCCESS;
   }

@@ -240,6 +240,7 @@ namespace dxvk {
     }
 
     void finishRender( uint64_t frameId ) {
+//      Logger::info( str::format( frameId, " GPU finished" ));
       finishRenderDebugCheck(frameId);
       if (m_reflexMode.load( std::memory_order_acquire )) {
         uint64_t id = m_frameMapping.getFrameId( frameId );
